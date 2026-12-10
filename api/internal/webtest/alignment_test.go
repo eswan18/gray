@@ -60,6 +60,20 @@ const spanJS = `function (text) {
 	return { Left: r.left, Right: r.right, Width: r.width, Text: range.getBoundingClientRect().width };
 }`
 
+// ownBox is the box of the element inside e whose own text is text.
+func (tab *Tab) ownBox(e El, text string) Box {
+	tab.t.Helper()
+	var b Box
+	tab.measure(e, `function (text) {
+	const own = (e) => [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+	const el = [...this.querySelectorAll("*")].find((e) => own(e) === text);
+	if (!el) throw new Error("no element says " + JSON.stringify(text));
+	const r = el.getBoundingClientRect();
+	return { X: r.x, Y: r.y, Width: r.width, Height: r.height };
+}`, &b, text)
+	return b
+}
+
 // span is e's Span, or that of the element inside it that says text.
 func (tab *Tab) span(e El, text string) Span {
 	tab.t.Helper()
@@ -74,9 +88,12 @@ func (tab *Tab) span(e El, text string) Span {
 // characters) is cut and leaves the project 160 px, a short project is
 // whole beside anything, in either direction. Whatever the title and the
 // project, every project ends at one edge, the due column and the ⋮ line up
-// down the list, and nothing leaves the row. On a phone the project's line
-// lies under the title, from its edge, and stops before the priority and
-// the date, which are whole at the row's end, centred on its two lines.
+// down the list, and nothing leaves the row. On a phone the title has the
+// row's width beside the checkbox, and under it, from its edge, lies the
+// project's line, which ends in the priority, the repeat mark and the
+// date, whole, centred on the project's words, every date ending at one
+// edge, the repeat mark just before it: the project is what is cut, and
+// the row stays 60 px tall.
 func TestARowsColumnsShareItsLine(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("columns")
@@ -157,21 +174,46 @@ func TestARowsColumnsShareItsLine(t *testing.T) {
 	h.Go("/")
 	h.WaitVisible(Row("Gym"))
 	h.WaitSettled()
+	for i, r := range rows {
+		what := fmt.Sprintf("the phone's row %.20q", r.title)
+		pill := fmt.Sprintf("P%d", 1+i%3)
+		project, words := h.span(Row(r.title), r.project), h.ownBox(Row(r.title), r.project)
+		priority, pillBox := h.span(Row(r.title), pill), h.ownBox(Row(r.title), pill)
+		due := h.Box(DueCell(r.title))
+		link := h.Box(Link(r.title))
+		if i == 0 {
+			dueRight = due.X + due.Width
+		}
+		var whole bool
+		h.measure(DueCell(r.title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+		assert.True(t, whole, "%s: the date is whole", what)
+		assert.False(t, priority.cut(), "%s: the priority is whole", what)
+		assert.InDelta(t, dueRight, due.X+due.Width, 0.5, "%s: every date ends at one edge", what)
+		assert.GreaterOrEqual(t, due.Y, link.Y+link.Height-0.5, "%s: the date lies under the title", what)
+		assert.InDelta(t, middle(words), middle(due), 1, "%s: the date is centred on the project's words", what)
+		assert.InDelta(t, middle(words), middle(pillBox), 1, "%s: the priority is centred on the project's words", what)
+		assert.LessOrEqual(t, priority.Right, due.X, "%s: the priority comes before the date", what)
+		if i%2 == 0 {
+			repeat := h.Box(Role("image", "Repeats").Within(Row(r.title)))
+			assert.LessOrEqual(t, priority.Right, repeat.X, "%s: the repeat mark comes after the priority", what)
+			assert.InDelta(t, 6, due.X-(repeat.X+repeat.Width), 0.5, "%s: the repeat mark lies just before the date", what)
+			assert.InDelta(t, middle(due), middle(repeat), 1, "%s: the repeat mark is centred on the date", what)
+		}
+		assert.LessOrEqual(t, project.Right, priority.Left, "%s: the project's line stops before the priority", what)
+		assert.Equal(t, project.Text > project.Width+0.5, project.cut(), "%s", what)
+		var height float64
+		h.measure(Row(r.title), `function () { return this.querySelector("[data-row-line]").getBoundingClientRect().height; }`, &height)
+		assert.InDelta(t, 60, height, 0.5, "%s: the row is 60 px tall", what)
+	}
 	for _, title := range []string{"Gym", longTitle} {
 		what := fmt.Sprintf("the phone's row %.20q", title)
-		project := h.span(Row(title), long)
-		due := h.Box(DueCell(title))
-		link := h.Box(Link(title))
-		row := h.Box(Row(title))
-		var whole bool
-		h.measure(DueCell(title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
-		assert.True(t, whole, "%s: the date is whole", what)
-		assert.InDelta(t, middle(row), middle(due), 4, "%s: the date is centred on the row", what)
-		assert.InDelta(t, link.X, project.Left, 0.5, "%s: the project's line starts at the title's edge", what)
-		assert.LessOrEqual(t, project.Right, due.X, "%s: the project's line stops before the date", what)
+		assert.InDelta(t, h.Box(Link(title)).X, h.span(Row(title), long).Left, 0.5, "%s: the project's line starts at the title's edge", what)
+		assert.True(t, h.span(Row(title), long).cut(), "%s: a long project is cut beside the priority and the date", what)
 	}
 	assert.False(t, h.span(Link("Gym"), "").cut(), "a short title is whole on a phone")
-	assert.True(t, h.span(Link(longTitle), "").cut(), "a long title is cut on a phone")
+	cut := h.span(Link(longTitle), "")
+	assert.True(t, cut.cut(), "a long title is cut on a phone")
+	assert.InDelta(t, dueRight, cut.Right, 0.5, "a long title has the row's width, to the dates' edge")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
@@ -196,7 +238,8 @@ const labelsSpanJS = `function (text) {
 // labels the room left, from 160 px of them up to 320 px; every row's
 // labels end at one edge, the due column and the ⋮ line up, and nothing
 // leaves the row. On a phone the labels lead the line under the title,
-// beside the priority and the date, which are whole at the row's end.
+// which ends in the priority and the date, whole, centred on the labels'
+// words.
 func TestARowsLabelsShareItsLineOnAProjectsScreen(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("labelcolumns")
@@ -274,14 +317,19 @@ func TestARowsLabelsShareItsLineOnAProjectsScreen(t *testing.T) {
 	h.Go("/projects/" + work.ID.String())
 	h.WaitVisible(Row("File it"))
 	h.WaitSettled()
-	for _, title := range []string{"File it", longTitle} {
-		what := fmt.Sprintf("the phone's row %.20q", title)
-		due := h.Box(DueCell(title))
-		row := h.Box(Row(title))
+	for _, r := range rows {
+		if r.title != "File it" && r.title != longTitle {
+			continue
+		}
+		what := fmt.Sprintf("the phone's row %.20q", r.title)
+		due := h.Box(DueCell(r.title))
+		link := h.Box(Link(r.title))
 		var whole bool
-		h.measure(DueCell(title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+		h.measure(DueCell(r.title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
 		assert.True(t, whole, "%s: the date is whole", what)
-		assert.InDelta(t, middle(row), middle(due), 4, "%s: the date is centred on the row", what)
+		assert.GreaterOrEqual(t, due.Y, link.Y+link.Height-0.5, "%s: the date lies under the title", what)
+		assert.InDelta(t, middle(h.ownBox(Row(r.title), "#"+r.label.Name)), middle(due), 1,
+			"%s: the date is centred on the labels' words", what)
 	}
 	var tax Span
 	h.measure(Row("File it"), labelsSpanJS, &tax, "#tax")
