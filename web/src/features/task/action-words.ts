@@ -1,5 +1,6 @@
 import type { DateString, Task } from "@/api/types.gen";
 import { dueWords } from "@/lib/dates";
+import { describe, skipWarning } from "@/lib/repeat";
 
 /**
  * What the toasts of a task's actions say: what the action
@@ -77,4 +78,11 @@ export function skippedText(
 export function reopenedToast(t: Task, today: DateString | null): TaskToast {
   const due = t.due_date === null ? null : `Due ${dueWords(t.due_date, t.due_time, today)}`;
   return described(`Reopened “${t.title}”`, due);
+}
+
+/** A quick date closes the menu. Report any skipped months or years the full picker's Repeats line would show. */
+export function rescheduledToast(task: Task): TaskToast | null {
+  if (task.rrule === null || skipWarning(task.rrule, task.due_date) === "") return null;
+  const repeat = describe(task.rrule, task.due_date);
+  return repeat === null ? null : described(`Rescheduled “${task.title}”`, `Repeats ${repeat}`);
 }

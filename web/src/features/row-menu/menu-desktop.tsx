@@ -9,6 +9,7 @@ import type { Box, RowActions } from "@/features/row-menu/session";
 import { PRIORITIES, priorityText } from "@/features/task/fields/priority-field";
 import { AT_MOST, MAX_LABELS, NO_LABELS, offered } from "@/features/task/fields/labels-field";
 import { messageOf } from "@/features/task/notices";
+import { canClearDueDate, quickDates } from "@/features/task/pickers/due-dates";
 import { dueText } from "@/lib/dates";
 import { cn } from "@/ui/cn";
 import { menuItem, menuMark } from "@/ui/menu-item";
@@ -116,7 +117,7 @@ export type DesktopMenuProps = {
  *
  * Its items, in order: Open; Complete (an open task); Reopen (where the
  * server would take it); Skip this one (an open repeating task with a due
- * date); Due…; then Priority, Project and Labels, submenus, each with its
+ * date); Due, Priority, Project and Labels, submenus, each with its
  * value beside it; then Delete…, set apart. A task being completed offers
  * Open alone; a completed one, Open, Reopen and Delete…. Projects and
  * labels are read from the cache, and from the server only once their
@@ -199,14 +200,7 @@ export function DesktopMenu({
           ) : null}
           {!done ? (
             <>
-              <DropdownMenu.Item
-                className={itemClass}
-                aria-describedby={ids.due}
-                onSelect={actions.due}
-              >
-                Due…
-                <Value id={ids.due}>{dueText(task, actions.me.today)}</Value>
-              </DropdownMenu.Item>
+              <DueSub actions={actions} valueId={ids.due} container={main} />
               <DropdownMenu.Separator className="my-1 h-px bg-line" />
               <PrioritySub actions={actions} valueId={ids.priority} container={main} />
               <ProjectSub actions={actions} valueId={ids.project} container={main} />
@@ -258,6 +252,40 @@ function SubContent({
         {children}
       </DropdownMenu.SubContent>
     </DropdownMenu.Portal>
+  );
+}
+
+function DueSub({ actions, valueId, container }: SubProps) {
+  const { task, today } = actions;
+  return (
+    <DropdownMenu.Sub>
+      <SubTrigger name="Due" value={dueText(task, today)} valueId={valueId} />
+      <SubContent container={container}>
+        <DropdownMenu.RadioGroup
+          aria-label="Due"
+          value={task.due_date ?? ""}
+          onValueChange={actions.chooseDate}
+        >
+          {quickDates(today).map(({ date, label }) => (
+            <DropdownMenu.RadioItem key={date} value={date} className={itemClass}>
+              <Mark />
+              {label}
+            </DropdownMenu.RadioItem>
+          ))}
+        </DropdownMenu.RadioGroup>
+        {canClearDueDate(task) ? (
+          <DropdownMenu.Item className={itemClass} onSelect={() => actions.chooseDate(null)}>
+            <span aria-hidden="true" className={menuMark} />
+            No date
+          </DropdownMenu.Item>
+        ) : null}
+        <DropdownMenu.Separator className="my-1 h-px bg-line" />
+        <DropdownMenu.Item className={itemClass} onSelect={actions.moreDates}>
+          <span aria-hidden="true" className={menuMark} />
+          More…
+        </DropdownMenu.Item>
+      </SubContent>
+    </DropdownMenu.Sub>
   );
 }
 

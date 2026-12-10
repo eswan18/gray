@@ -23,20 +23,12 @@ import { BAD_LEAD, readyShown } from "@/features/task/fields/ready-field";
 import { RepeatEditor, repeatShown } from "@/features/task/fields/repeat-field";
 import { Calendar } from "@/features/task/pickers/calendar";
 import { ChoiceList } from "@/features/task/pickers/choice-list";
-import { addDays, formatDate } from "@/lib/dates";
+import { canClearDueDate, chooseDueDate, quickDates } from "@/features/task/pickers/due-dates";
+import { formatDate } from "@/lib/dates";
 import { MAX_LEAD_DAYS, overdueWords } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
-
-/** The quick dates: today, tomorrow and a week on, counted from the account's today. */
-export function quickDates(today: DateString): { label: string; date: DateString }[] {
-  return [
-    { label: "Today", date: today },
-    { label: "Tomorrow", date: addDays(today, 1) },
-    { label: "In a week", date: addDays(today, 7) },
-  ];
-}
 
 /** Why the time cannot be set yet: the server refuses a time without a date. */
 export const TIME_NEEDS_DATE = "A time needs a date.";
@@ -85,8 +77,8 @@ export const FIELD_NAMES = {
 type View = "due" | "repeats" | "ready" | "overdue";
 
 /**
- * What the Due picker holds, the task panel's and a row's menu's "Due…"
- * alike: the quick dates (Today, Tomorrow, In a week, each with its date,
+ * The Due picker in the task panel and under More… in a row's Due menu
+ * offers the quick dates (Today, Tomorrow, In a week, each with its date,
  * and No date for a one-off task with one), the month's calendar, and the
  * time, the time disabled until there is a date. A quick date or a day
  * saves at once and the picker stays open, so that the date and its time
@@ -193,7 +185,6 @@ function DueMain({
 }: DueBodyProps & { onOpen(view: View): void; from: View }) {
   const id = useId();
   const phone = layout === "phone";
-  const repeating = task.rrule !== null;
   const [time, setTime] = useState(task.due_time ?? "");
   // The time shown follows the task's until it is changed here.
   const [timeOf, setTimeOf] = useState(task.due_time);
@@ -205,9 +196,7 @@ function DueMain({
     const next = time === "" ? null : time;
     if (task.due_date !== null && next !== task.due_time) send({ due_time: next });
   };
-  const choose = (date: DateString) => {
-    if (date !== task.due_date) send({ due_date: date });
-  };
+  const choose = (date: DateString | null) => chooseDueDate(task, date, send);
   const repeat = repeatShown(task);
   const ready = readyShown(task, today);
   const errorId = `${id}-error`;
@@ -240,11 +229,11 @@ function DueMain({
             <span className="text-small text-muted">{formatDate(q.date, today)}</span>
           </Button>
         ))}
-        {!repeating && task.due_date !== null ? (
+        {canClearDueDate(task) ? (
           <Button
             variant="plain"
             size={layout}
-            onClick={() => send({ due_date: null, due_time: null })}
+            onClick={() => choose(null)}
             className={cn(!phone && "px-2.5 py-1")}
           >
             No date

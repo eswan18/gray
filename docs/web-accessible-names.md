@@ -339,6 +339,8 @@ more"; `Reopened “<title>”` with "Due <date>[, <time>]" for a dated task;
 "Removed labels: <names>"; "Skipped <the date skipped>; next due <the
 next date>[, <time>]" (`Skipped today; next due Mon 7 Dec`), the date
 skipped being the task's own due date, a bumped task's too. A date is a row's (`Mon 7 Dec`, `4 Jan 2027`), or "today".
+After a quick date moves a repeating task onto a day some months or years
+lack, `Rescheduled “<title>”` describes the new repeat schedule.
 
 A toast is announced as it shows, and again, whole, when its title
 changes. A description added under the same title (a completion's next
@@ -486,11 +488,17 @@ Every row's, wherever rows are.
 - Desktop: the menu `Actions for “<title>”` (role `menu`), opened by the
   row's ⋮, a right-click on the row (`contextmenu`; with Shift the
   browser's own instead), or the keys `.`, Shift+F10 and the menu key on
-  the focused or selected row. Its items, in order, those the task's
-  state offers: menuitems "Open", "Complete", "Reopen", "Skip this one",
-  "Due…"; the submenu triggers (menuitems) "Priority", "Project" and
-  "Labels", each described by its value (`None`, `P2`; the project's
-  name; the labels' names or `None`); and "Delete…".
+  the focused or selected row. Its items follow this order when the
+  task's state allows them. "Open", "Complete", "Reopen" and "Skip this
+  one" come first. The submenu triggers "Due", "Priority", "Project" and
+  "Labels" each have the current value as their description. "Delete…"
+  comes last.
+- Due's submenu has a group named "Due" with radio menu items for
+  "Today", "Tomorrow" and "In a week". They count from today in the
+  account's time zone. "In a week" means seven days ahead. The current
+  date is checked when it matches a choice. Choosing a date saves it and
+  closes the menu. A one-off task with a date also offers the menuitem
+  "No date" to clear its date and time. "More…" opens the full picker.
 - Priority's submenu: the group "Priority" of menuitemradios "P1", "P2",
   "P3", "None", the task's checked. Project's: the group "Project" of a
   menuitemradio named by each project, the task's checked (a disabled
@@ -501,15 +509,18 @@ Every row's, wherever rows are.
   labels yet.". A list not read says why, with an item "Try again".
 - Phone: the dialog `Actions for “<title>”`, opened by a finger held on
   the row, its heading the title. Its buttons, in order: "Close", "Open",
-  "Complete", "Reopen", "Skip this one", "Due…" (described by the due
-  date); the group "Priority" of toggle buttons (`aria-pressed`) "P1",
+  "Complete", "Reopen", "Skip this one", "Due" (`aria-expanded`,
+  described by the current due value). "Due" expands in place and offers
+  the same choices as on desktop. Its group "Due" has toggle buttons
+  (`aria-pressed`) for the three dates. "No date" and "More…" are
+  ordinary buttons. Next comes the group "Priority" of toggle buttons "P1",
   "P2", "P3", "None"; the button "Project" (`aria-expanded`, described by
   the project's name), which opens the group "Project" of a toggle button
   named by each project; the button "Labels" (`aria-expanded`), which
   opens the checkboxes named by each label and "New label…", as the
   panel's popover; and "Delete…".
-- Due…: on desktop the dialog `Due date of “<title>”` (a popover); on a
-  phone the dialog of the same name (a sheet, with "Close"). It holds the
+- "More…" opens the dialog `Due date of “<title>”` as a popover on
+  desktop or a sheet with "Close" on a phone. It holds the
   panel's Due picker (see "The task panel"), focus on the task's day:
   the group "Quick dates" of buttons whose names start "Today",
   "Tomorrow" and "In a week", each then its date (`Tomorrow Sun 6 Dec`),

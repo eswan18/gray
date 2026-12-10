@@ -306,9 +306,10 @@ treat a change to what it renders, stores or sends as a security change.
   tree, not the page's, so a sheet rendered in a row would start the
   row's swipe. It shows the cache's newest copy (`freshestTask`) and makes
   every change through the panel's own hooks (`useTaskActionSends`,
-  `useMoveTask`, `useLabelsChange`, `useTaskEdit`, `useComplete`) and the
-  panel's own Due picker (`DueBody`, `features/task/pickers/due-picker.tsx`),
-  never a copy of it.
+  `useMoveTask`, `useLabelsChange`, `useTaskEdit`, `useComplete`).
+  The Due submenu shares its quick dates with the task panel. Its "More…"
+  action opens the panel's own Due picker (`DueBody`,
+  `features/task/pickers/due-picker.tsx`).
 - **Escape in an open task closes only what is on top.** An editor takes
   it for its own edit and stops its propagation; a picker, a dialog or a
   popover above the task takes it as Radix captures it, and focus goes

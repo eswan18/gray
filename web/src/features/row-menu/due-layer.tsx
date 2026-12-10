@@ -30,7 +30,7 @@ export type DueLayerProps = {
 };
 
 /**
- * "Due…" from a row's menu: the task panel's own Due picker (DueBody), so
+ * "More…" from a row's Due menu: the task panel's own Due picker (DueBody), so
  * that nothing here is a second date or repeat editor: the quick dates,
  * the calendar with focus on its day, the time, and the lines for Repeats,
  * Ready and When overdue. What is chosen saves as the panel's does, and

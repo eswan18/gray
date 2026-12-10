@@ -110,17 +110,19 @@ func TestTheRowMenuByItsButton(t *testing.T) {
 	// Each submenu, opened by the pointer from a menu of its own: a pointer
 	// that leaves one submenu's item for another's is taken, for a moment,
 	// for one on its way into the open submenu, as a person's diagonal is.
-	for _, sub := range []struct{ item, choice string }{
-		{"Priority", "P1"}, {"Project", "Personal"}, {"Labels", ""},
+	for _, sub := range []struct {
+		item   string
+		choice El
+	}{
+		{"Due", RoleMatching("menuitemradio", `^Today\b`)},
+		{"Priority", Radio("P1")},
+		{"Project", Radio("Personal")},
+		{"Labels", MenuItem("This project has no labels yet.")},
 	} {
 		h.Click(more)
 		h.WaitVisible(menu)
 		h.Hover(MenuItem(sub.item).Within(menu))
-		if sub.choice != "" {
-			h.WaitVisible(Radio(sub.choice))
-		} else {
-			h.WaitText("This project has no labels yet.")
-		}
+		h.WaitVisible(sub.choice)
 		h.Axe("a row's menu, its " + sub.item + " open")
 		h.Press("Escape")
 		h.WaitGone(menu)
@@ -267,7 +269,7 @@ func TestTheRowMenuByKeys(t *testing.T) {
 
 // TestTheRowMenuActions: each of the menu's items, end to end, in the
 // database: Complete, with Undo; Skip this one; Priority; Project, asking
-// first for a task with labels; Labels, toggled with the menu open; Due…,
+// first for a task with labels; Labels, toggled with the menu open; Due,
 // by a quick date and by the panel's own editor; Open; and Delete…, asked
 // first.
 func TestTheRowMenuActions(t *testing.T) {
@@ -345,27 +347,28 @@ func TestTheRowMenuActions(t *testing.T) {
 	assert.Equal(t, work.ID, moved.ProjectID)
 	assert.Empty(t, moved.Labels, "the move took the labels off")
 
-	// Due…: the panel's Due picker, on the task's day. A quick date saves
-	// at once, and the picker stays open until Done.
-	h.Click(MenuItem("Due…").Within(open("Pay rent")))
+	// A quick date saves directly from the submenu.
+	menu = open("Pay rent")
+	h.Hover(MenuItem("Due").Within(menu))
+	quickDates := Role("group", "Due")
+	h.WaitState(RoleMatching("menuitemradio", `^Today\b`).Within(quickDates), "checked", "true")
+	h.Click(RoleMatching("menuitemradio", `^Tomorrow\b`).Within(quickDates))
+	h.WaitGone(menu)
 	due := Dialog("Due date of “Pay rent”")
-	h.WaitVisible(due)
-	h.WaitFocus(Day(today).Within(due))
-	h.Axe("Due… from a row's menu")
-	h.Click(RoleMatching("button", `^Tomorrow\b`).Within(due))
+	h.WaitGone(due)
 	tomorrow := addDays(t, today, 1)
 	h.waitUntil("the server to hold tomorrow", func(context.Context) (bool, error) {
 		d := h.Task(u, rent.ID).DueDate
 		return d != nil && *d == tomorrow, nil
 	})
-	h.WaitVisible(due)
-	h.Click(Button("Done").Within(due))
-	h.WaitGone(due)
-	// Due tomorrow, it is in Coming up's day, closed.
+	// More… opens the full picker on the newly selected day.
+	// Due tomorrow, the task is in Coming up's day, closed.
 	h.Click(RoleMatching("button", `^`+regexp.QuoteMeta(dayLabel(tomorrow))+`\b`).Within(Section("Coming up")))
-	h.Click(MenuItem("Due…").Within(open("Pay rent")))
+	h.Hover(MenuItem("Due").Within(open("Pay rent")))
+	h.Click(MenuItem("More…"))
 	h.WaitVisible(due)
 	h.WaitFocus(Day(tomorrow).Within(due))
+	h.Axe("the full Due picker from a row's menu")
 	later := addDays(t, today, 9)
 	h.ChooseDay(later)
 	h.waitUntil("the server to hold the day chosen", func(context.Context) (bool, error) {
@@ -422,7 +425,7 @@ func TestTheRowMenuOnAPhone(t *testing.T) {
 	sheet := Dialog("Actions for “Pay rent”")
 	h.WaitVisible(sheet)
 	assert.Equal(t, "/", h.Location(), "the lift opened the task")
-	for _, name := range []string{"Open", "Complete", "Due…", "P1", "None", "Project", "Labels", "Delete…", "Close"} {
+	for _, name := range []string{"Open", "Complete", "Due", "P1", "None", "Project", "Labels", "Delete…", "Close"} {
 		b := h.Box(Button(name).Within(sheet))
 		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", name, b.Height)
 		assert.GreaterOrEqual(t, b.Width, minTarget, "%s is %.0f px wide", name, b.Width)
@@ -447,6 +450,19 @@ func TestTheRowMenuOnAPhone(t *testing.T) {
 	h.Click(Button("Close").Within(sheet))
 	h.WaitGone(sheet)
 	h.WaitFocus(Link("Pay rent"))
+
+	h.LongPress(Row("Pay rent"), longPress)
+	h.Click(Button("Due").Within(sheet))
+	dates := Role("group", "Due").Within(sheet)
+	h.WaitState(RoleMatching("button", `^Today\b`).Within(dates), "pressed", "true")
+	h.Axe("a row's due date choices, on a phone")
+	h.Click(RoleMatching("button", `^In a week\b`).Within(dates))
+	h.WaitGone(sheet)
+	nextWeek := addDays(t, today, 7)
+	h.waitUntil("the server to hold the day a week from today", func(context.Context) (bool, error) {
+		d := h.Task(u, rent.ID).DueDate
+		return d != nil && *d == nextWeek, nil
+	})
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
