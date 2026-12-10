@@ -337,37 +337,6 @@ func TestProductionNeedsAnOwner(t *testing.T) {
 	}
 }
 
-// ALLOWED_USER_IDS, the name the owners' ids had, grants nothing: it may
-// only repeat OWNER_USER_IDS, for the release before, which reads it.
-func TestTheRetiredAllowlist(t *testing.T) {
-	staging := with(complete(), "ENV", "staging")
-	for _, c := range []struct {
-		owners, retired string
-		ok              bool
-	}{
-		{user1, "", true},
-		{user1, user1, true},
-		{user1 + "," + user2, " " + strings.ToUpper(user2) + ", " + user1, true},
-		{user1, user1 + "," + user1, true},
-		{user1, user2, false},
-		{user1, user1 + "," + user2, false},
-		{user1 + "," + user2, user1, false},
-		{"", user1, false},
-		{user1, "not-a-uuid", false},
-	} {
-		cfg, err := config.Load(getenv(with(with(staging, "OWNER_USER_IDS", c.owners), "ALLOWED_USER_IDS", c.retired)))
-		if !c.ok {
-			require.Error(t, err, "%q %q", c.owners, c.retired)
-			assert.Contains(t, err.Error(), "ALLOWED_USER_IDS")
-			assert.NotContains(t, err.Error(), user2)
-			continue
-		}
-		require.NoError(t, err, "%q %q", c.owners, c.retired)
-		owners, _ := config.Load(getenv(with(staging, "OWNER_USER_IDS", c.owners)))
-		assert.Equal(t, owners.OwnerUserIDs, cfg.OwnerUserIDs, "the retired name adds nobody")
-	}
-}
-
 // urlVariables are the URL variables a malformed value of which stops the
 // server starting. MCP_RESOURCE_URL's turns MCP off instead
 // (TestAMalformedMCPResourceURLTurnsMCPOff).

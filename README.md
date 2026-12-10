@@ -170,7 +170,6 @@ error quotes a secret. There is no `.env` loading.
 | `MCP_RESOURCE_URL` | no | | The MCP server's resource, `APP_BASE_URL` followed by `/mcp`, and the audience of the tokens `/mcp` accepts. Without it, malformed, or on another origin, `/mcp` answers 503 and the rest of the server runs |
 | `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
 | `OWNER_USER_IDS` | in production | | Comma-separated identity user ids (`sub`) of Gray's owners, who may always use it and alone decide who else may (see "Who may use Gray"). Empty means anyone with an identity account may use Gray and nobody is an owner; with `ENV` `prod` or `production` the server refuses to start without one |
-| `ALLOWED_USER_IDS` | no | | The name `OWNER_USER_IDS` had. It lets no one in: set, it must name exactly the ids `OWNER_USER_IDS` names, or the server refuses to start |
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |

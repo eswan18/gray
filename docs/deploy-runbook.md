@@ -787,9 +787,8 @@ promoted.
      to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
      identity is in the same preview they resolve to staging's own values.
    - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`,
-     `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `ALLOWED_USER_IDS`,
-     `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`. Each of the first
-     eight inherits staging's value
+     `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or
+     `DATABASE_URL_FILE`. Each of the first seven inherits staging's value
      from `k8s/staging/configmap-env.yaml` (a preview's inherited
      `MCP_RESOURCE_URL` names staging, not the preview, so a preview serves
      no MCP, as intended), and `DATABASE_URL_FILE` beside the
@@ -1260,21 +1259,6 @@ it); `UPDATE gray.account_access SET standing = 'revoked', grant_reason =
 NULL, decided_at = now() WHERE idp_user_id = '<sub>'` shuts them out as
 fast.
 
-### `ALLOWED_USER_IDS`, retired
-
-`OWNER_USER_IDS` was called `ALLOWED_USER_IDS`, and the releases before it
-read only that name, as the only accounts that may sign in: with it
-missing, they let in anyone with an identity account. Each ConfigMap
-syncs on merge, while production runs its release until the next
-`bif promote gray`, so both ConfigMaps keep `ALLOWED_USER_IDS` with the
-same ids as `OWNER_USER_IDS`. The current server lets no one in by it,
-and refuses to start if it names other ids. Once production runs a
-release that reads `OWNER_USER_IDS` (the image `kubectl -n gray-prod get
-deploy gray -o jsonpath='{.spec.template.spec.containers[0].image}'`
-names is one with `OWNER_USER_IDS` in its `k8s/prod/configmap-env.yaml`),
-remove `ALLOWED_USER_IDS` from both ConfigMaps and from `section8` in
-`api/internal/deploytest/config_test.go` in one pull request.
-
 ## How a release reaches production
 
 1. Every push to `main` runs Cloud Build's `gray-build` trigger (2nd gen,
@@ -1310,7 +1294,7 @@ the base must therefore keep to is in `k8s/CLAUDE.md`.
 | Variables | Where they are set |
 |---|---|
 | `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
-| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
+| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 | `SENTRY_DSN_FILE` | `gray-<env>-env-config`, naming `/mnt/secrets/SENTRY_DSN`: the file exists once the owner stores the DSN and adds it to the app's class, never synced to the Secret ("Feedback and error tracking: turning it on", above) |
@@ -1375,6 +1359,12 @@ file if it did.
 - Staging: the Image Updater moves staging to the newest build, so a patch
   would not last. Revert the change on `main`; the revert's build reaches
   staging on its own.
+
+**Never run an image older than the one that introduced `OWNER_USER_IDS`**
+against these ConfigMaps: it reads its allowlist under a name they no
+longer set, and with that list empty lets in anyone with an identity
+account. That release's migration (0016) keeps such an image from
+starting; never work around it.
 
 **A migration: do not roll back; fix forward.** An attempt changes nothing:
 the older image's migrate Job fails first (its binary does not know the
