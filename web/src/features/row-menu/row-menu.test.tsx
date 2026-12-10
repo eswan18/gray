@@ -735,17 +735,38 @@ describe("on a phone", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
   });
 
-  it("More… in Due opens the full picker in its own sheet, focus on the task's day", async () => {
-    const s = await open(rent, { layout: "phone" });
-    await hold("Pay rent");
+  it("More… opens the full date, repeat and ready editor in the phone sheet", async () => {
+    const s = await open({ ...weekly, ready_lead_days: 2 }, { layout: "phone" });
+    await hold(weekly.title);
     await s.user.click(within(sheet()).getByRole("button", { name: "Due" }));
     await s.user.click(within(sheet()).getByRole("button", { name: "More…" }));
-    const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
-    // A phone's sheet, drawn as every one is (SheetContent).
+    const due = await screen.findByRole("dialog", { name: "Due date of “Water the garden”" });
     expectPhoneSheet(due);
-    await waitFor(() =>
-      expect(within(due).getByRole("button", { name: "Thursday 3 December 2026" })).toHaveFocus(),
-    );
+    const editor = within(due);
+    const button = (name: string | RegExp) => editor.getByRole("button", { name });
+    await waitFor(() => expect(button("Thursday 3 December 2026")).toHaveFocus());
+    expect(editor.getByLabelText("Due time")).toBeVisible();
+
+    await s.user.click(button(/^Repeats: /));
+    const repeats = editor.getByRole("listbox", { name: "Repeats" });
+    expect(
+      within(repeats).getByRole("option", { name: "Every week", selected: true }),
+    ).toBeVisible();
+    await s.user.click(button("Back"));
+    expect(button(/^Repeats: /)).toHaveFocus();
+
+    await s.user.click(button(/^Ready: /));
+    const days = () => editor.getByRole("spinbutton", { name: "Days before due" });
+    expect(days()).toHaveValue(2);
+    await s.user.click(button("Back"));
+    expect(button(/^Ready: /)).toHaveFocus();
+    await s.user.click(button(/^Ready: /));
+    await s.user.clear(days());
+    await s.user.type(days(), "3");
+    await s.user.click(button("Save"));
+    await waitFor(() => expect(writes(s)).toEqual(['PATCH {"ready_lead_days":3}']));
+    expect(button(/^Ready: 3 days before,/)).toHaveFocus();
+    expect(editor.getByRole("grid", { name: "Due date, December 2026" })).toBeVisible();
   });
 
   it("Project and Labels open in place, read only then; the labels are the panel's own picker", async () => {
