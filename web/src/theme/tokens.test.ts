@@ -95,14 +95,38 @@ function expected(theme: ThemeName): Record<string, string> {
 
 it("index.css declares the palette", () => {
   const css = read("src/index.css");
-  expect(declaredIn(css, /:root,\s*:root\[data-theme="light"\]\s*\{/)).toEqual(expected("light"));
-  expect(declaredIn(css, /\n:root\[data-theme="dark"\]\s*\{/)).toEqual(expected("dark"));
+  expect(declaredIn(css, /:root,\s*:root\[data-theme="light"\][^{]*\{/)).toEqual(expected("light"));
+  expect(declaredIn(css, /\n:root\[data-theme="dark"\],[^{]*\{/)).toEqual(expected("dark"));
   expect(
     declaredIn(
       css,
-      /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{/,
+      /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)[^{]*\{/,
     ),
   ).toEqual(expected("dark"));
+});
+
+it("index.css draws the slab in the other theme, and what it opens in the page's", () => {
+  // The slab's own selectors are in the other theme's block, so that its
+  // pairs are the ones this file checks for that theme.
+  const css = read("src/index.css");
+  const selectorsOf = (open: RegExp) => {
+    const match = open.exec(css);
+    if (!match) throw new Error(`index.css has no block ${open}`);
+    return match[0].replace(/\s+/g, " ");
+  };
+  const light = selectorsOf(/:root,\s*:root\[data-theme="light"\][^{]*\{/);
+  expect(light).toContain(':root[data-theme="dark"] [data-slab],');
+  expect(light).toContain(':root:not([data-theme="dark"]) [data-slab] [data-unslab]');
+  const dark = selectorsOf(/\n:root\[data-theme="dark"\],[^{]*\{/);
+  expect(dark).toContain(':root:not([data-theme="dark"]) [data-slab],');
+  expect(dark).toContain(':root[data-theme="dark"] [data-slab] [data-unslab]');
+  const system = selectorsOf(
+    /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)[^{]*\{/,
+  );
+  expect(system).toContain(":root:not([data-theme]) [data-slab] [data-unslab]");
+  expect(declaredIn(css, /\n {2}:root:not\(\[data-theme\]\) \[data-slab\] \{/)).toEqual(
+    expected("light"),
+  );
 });
 
 it("index.css gives Tailwind every token, and no other colour", () => {

@@ -72,7 +72,7 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("the add button", () => {
-  it("is a 56 px round button named “Add a task” on a phone, fixed above the safe area", async () => {
+  it("is a 56 px pill, + and Add, named “Add a task” on a phone, fixed above the safe area", async () => {
     setup();
     const button = await addButton();
     expect(button.tagName).toBe("BUTTON");
@@ -80,7 +80,7 @@ describe("the add button", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button).toHaveClass(
       "fixed",
-      "size-14",
+      "h-14",
       "rounded-full",
       "bg-inverse",
       "text-on-inverse",
@@ -89,6 +89,8 @@ describe("the add button", () => {
       "shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
     );
     expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(button).toHaveTextContent(/^Add$/);
+    expect(button).toHaveAccessibleName("Add a task");
   });
 
   it("keeps room after main, so the last row scrolls clear of it", async () => {

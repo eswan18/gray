@@ -529,7 +529,7 @@ describe("the due date", () => {
         "Due: Tue 1 Dec, 09:00, Overdue, 2 days ago, change",
       );
       expect(within(valueOf("Due")).getByText("Tue 1 Dec, 09:00")).toHaveClass(
-        "font-semibold",
+        "font-bold",
         "text-warn",
       );
     },

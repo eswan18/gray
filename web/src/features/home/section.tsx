@@ -8,7 +8,8 @@ import { SectionQuery } from "@/features/home/section-query";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import type { Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
-import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
+import { countPill, sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
+import { rowSheet } from "@/ui/surface";
 import { TaskRow } from "@/ui/task-row";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
@@ -43,9 +44,9 @@ const EMPTY: Readonly<Record<string, string>> = {
 
 /**
  * One section of the home: its name as a heading (Overdue's in
- * warn), its count, and beside them the info icon that opens its SQL
+ * warn), its count in a pill, and beside them the info icon that opens its SQL
  * exactly as the server sent it, which is the truth of what it shows
- * (SectionQuery); then its rows. Rendered from the server's data
+ * (SectionQuery); then its rows on one sheet (ui/surface.ts). Rendered from the server's data
  * alone, so a screen of user-defined sections would be this component
  * with other data. Narrowed to a project (scope), its query's
  * popover says so, its "Show all" keeps the project, and its rows show
@@ -61,10 +62,14 @@ export function Section(props: SectionProps) {
 
   let body;
   if (section.group_by_day) {
-    body = <ComingUp {...props} />;
+    body = (
+      <div className={rowSheet}>
+        <ComingUp {...props} />
+      </div>
+    );
   } else if (section.tasks.length > 0) {
     body = (
-      <ul>
+      <ul className={rowSheet}>
         {section.tasks.map((t) => (
           <TaskRow
             key={t.id}
@@ -81,19 +86,13 @@ export function Section(props: SectionProps) {
       </ul>
     );
   } else if (section.count === 0 && empty) {
-    body = (
-      <p className={cn("border-t border-line text-muted", phone ? "py-3" : "py-[9px]")}>{empty}</p>
-    );
+    body = <p className={cn(rowSheet, "px-4 text-muted", phone ? "py-4" : "py-3.5")}>{empty}</p>;
   }
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col">
       <div
-        className={cn(
-          "flex items-baseline",
-          phone ? "gap-2" : "gap-2.5",
-          sectionHeadingRoom(layout),
-        )}
+        className={cn("flex items-center", phone ? "gap-2" : "gap-2.5", sectionHeadingRoom(layout))}
       >
         <h2
           id={headingId}
@@ -101,7 +100,7 @@ export function Section(props: SectionProps) {
         >
           {section.name}
         </h2>
-        <span className="text-small text-muted tabular-nums">
+        <span className={countPill}>
           <span aria-hidden="true">{section.count}</span>
           <VisuallyHidden>{tasksText(section.count)}</VisuallyHidden>
         </span>

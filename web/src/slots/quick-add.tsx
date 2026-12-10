@@ -24,13 +24,19 @@ export interface QuickAddSlotProps {
    * must keep its identity from one render to the next.
    */
   listKey?: QueryKey;
+  /**
+   * Which of its two parts: the desktop's field, which a screen puts in its
+   * slab (features/shell/slab.tsx), or the strip of tasks just added, under
+   * the slab. Both, one after the other, when left out.
+   */
+  part?: "field" | "strip";
 }
 
 /**
  * Where the app mounts quick add. Each screen with tasks (the Overview,
- * Today, Upcoming, a project's, a saved filter's) renders this first in
- * its column, above its list, naming itself. On desktop: the inline field,
- * and under it the tasks just added while an undo window holds the lists
+ * Today, Upcoming, a project's, a saved filter's) renders this, naming
+ * itself: its field in its slab, its strip first in its column, above its
+ * list. On desktop: the inline field, and the tasks just added while an undo window holds the lists
  * back (just-added.tsx). On a phone the field is the add button's sheet
  * (features/phone/add-button.tsx), which feeds the same strip, shown here.
  */
@@ -39,6 +45,7 @@ export function QuickAddSlot({
   selectedId = null,
   screen,
   listKey = keys.home,
+  part,
 }: QuickAddSlotProps) {
   const me = useMe();
   if (!me.data) return null;
@@ -49,6 +56,7 @@ export function QuickAddSlot({
       selectedId={selectedId}
       screen={screen}
       listKey={listKey}
+      part={part}
     />
   );
 }
@@ -59,12 +67,14 @@ function InlineQuickAdd({
   selectedId,
   screen,
   listKey,
+  part,
 }: {
   me: User;
   layout: Layout;
   selectedId: string | null;
   screen: QuickAddScreen | undefined;
   listKey: QueryKey;
+  part: "field" | "strip" | undefined;
 }) {
   const { ids, onAdded } = useJustAdded(listKey);
   // The home's today, which is the account's, as the sections' rows show it.
@@ -76,7 +86,7 @@ function InlineQuickAdd({
   );
   return (
     <>
-      {layout === "desktop" ? (
+      {layout === "desktop" && part !== "strip" ? (
         <QuickAdd
           me={me}
           today={today}
@@ -87,7 +97,9 @@ function InlineQuickAdd({
           autoFocus={focusOnArrival}
         />
       ) : null}
-      <JustAdded ids={ids} today={today} layout={layout} selectedId={selectedId} />
+      {part === "field" ? null : (
+        <JustAdded ids={ids} today={today} layout={layout} selectedId={selectedId} />
+      )}
     </>
   );
 }

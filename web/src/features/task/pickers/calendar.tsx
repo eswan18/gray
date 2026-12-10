@@ -107,7 +107,7 @@ export function Calendar({ label, chosen, today, onChoose, layout, focusDay }: C
         >
           <ChevronLeft aria-hidden="true" size={phone ? 20 : 16} />
         </Button>
-        <h3 id={title} aria-live="polite" className="font-semibold">
+        <h3 id={title} aria-live="polite" className="font-bold">
           {monthTitle(month)}
         </h3>
         <Button
@@ -164,12 +164,10 @@ export function Calendar({ label, chosen, today, onChoose, layout, focusDay }: C
                         "rounded-md text-center tabular-nums",
                         "disabled:cursor-not-allowed disabled:opacity-40",
                         date === chosen
-                          ? "bg-inverse font-semibold text-on-inverse"
+                          ? "bg-inverse font-bold text-on-inverse"
                           : "text-fg mouse-hover:bg-chip",
                         // Today: ringed and bold, not marked by colour alone.
-                        date === today &&
-                          date !== chosen &&
-                          "border border-line-strong font-semibold",
+                        date === today && date !== chosen && "border border-line-strong font-bold",
                       )}
                     >
                       {Number(date.slice(8))}

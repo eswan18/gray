@@ -143,9 +143,9 @@ export function ValueWords({
  */
 export function valueButtonClass(layout: FieldLayout): string {
   return layout === "phone"
-    ? "flex min-h-11 w-full min-w-0 items-center rounded-md py-1.5 text-left"
+    ? "flex min-h-11 w-full min-w-0 items-center rounded-lg py-1.5 text-left"
     : cn(
-        "-mx-2 min-w-0 rounded-md px-2 py-1 text-left",
+        "-mx-2 min-w-0 rounded-lg px-2 py-1 text-left",
         "mouse-hover:bg-chip focus-visible:bg-chip aria-expanded:bg-chip",
       );
 }

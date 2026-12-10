@@ -1478,11 +1478,19 @@ describe("layout", () => {
     }
   });
 
-  it("shows Add on desktop only once the expander is open", async () => {
+  it("shows Add on desktop after More on the title's line, and at the end of More's fields once open", async () => {
     const { user } = setup();
-    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(add()).toBeVisible();
+    expect(add()).toHaveClass("bg-inverse", "text-on-inverse", "rounded-full");
+    expect(more().compareDocumentPosition(add()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(more().parentElement).toBe(add().parentElement);
     await user.click(more());
     expect(add()).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+    // Last in More's fields, after the project's select.
+    expect(
+      projectSelect().compareDocumentPosition(add()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("puts the due date and time in one row, “Due”, each still named by its own label", async () => {
@@ -1516,7 +1524,7 @@ describe("layout", () => {
   it("draws the inline field's focus on its frame, which leaves More its own ring (ui/field-frame.ts)", async () => {
     const { user } = setup();
     const frame = field().closest("form")!;
-    expect(frame).toHaveClass(...fieldFrame.split(" "), "rounded-lg");
+    expect(frame).toHaveClass(...fieldFrame.split(" "), "rounded-2xl");
     expect(field()).toHaveAttribute("data-framed-field");
     expect(field()).toHaveClass(...framedField.split(" "));
     expect(more()).not.toHaveAttribute("data-framed-field");

@@ -55,21 +55,34 @@ describe("on desktop", () => {
     // never left behind by a tap (index.css's mouse-hover).
     expect(link).toHaveClass("mouse-hover:underline", "focus-visible:underline");
     expect(link).not.toHaveClass("hover:underline");
-    expect(line(li)).toHaveClass("min-h-[38px]");
+    expect(line(li)).toHaveClass("min-h-12");
 
     expect(within(li).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
-    expect(within(li).getByText("P1")).toBeInTheDocument();
+    expect(within(li).getByText("P1")).toHaveClass("bg-inverse", "text-on-inverse");
     expect(within(li).getByText("Priority 1")).toBeInTheDocument();
-    expect(within(li).getByText("Finance")).toHaveClass("text-meta", "text-muted");
+    const project = within(li).getByText("Finance");
+    expect(project).toHaveClass("truncate");
+    expect(project.parentElement).toHaveClass("text-muted");
+    // The project's folder, drawn only.
+    expect(project.previousElementSibling).toHaveAttribute("aria-hidden", "true");
 
     const due = li.querySelector("time")!;
     expect(due).toHaveAttribute("datetime", "2026-12-18");
     expect(due).toHaveTextContent(/^Fri 18 Dec$/);
-    expect(due).toHaveClass("w-[124px]", "text-right", "tabular-nums");
-    expect(due).not.toHaveClass("text-warn");
+    expect(due).toHaveClass("w-[104px]", "justify-end");
+    // A date is bold words; a time alone is a pill.
+    expect(due.firstElementChild).toHaveClass("font-bold", "text-fg");
 
-    // In this order, left to right.
-    const order = [check, link, within(li).getByRole("img", { name: "Repeats" })];
+    // In this order, left to right: the project, the repeat mark, the
+    // priority and the date, each in a column of its own.
+    const order = [
+      check,
+      link,
+      project,
+      within(li).getByRole("img", { name: "Repeats" }),
+      within(li).getByText("P1"),
+      due,
+    ];
     for (let i = 1; i < order.length; i++) {
       expect(
         order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -90,19 +103,29 @@ describe("on desktop", () => {
     expect(within(li).getByText(`Priority ${priority}`)).toBeInTheDocument();
   });
 
-  it("puts an overdue date in the warning colour, in bold, said as overdue", () => {
+  it("says how late an overdue date is, in the warning's pill", () => {
     const { li } = row(
       rent({ due_date: "2026-11-27", display_due_date: "2026-11-27", is_overdue: true }),
     );
     const due = li.querySelector("time")!;
-    expect(due).toHaveClass("text-warn", "font-semibold");
-    expect(due).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
+    expect(due).toHaveAttribute("datetime", "2026-11-27");
+    expect(due).toHaveTextContent(/^6 days late$/);
+    expect(due.firstElementChild).toHaveClass(
+      "bg-warn-tint",
+      "text-warn",
+      "font-bold",
+      "rounded-full",
+    );
   });
 
   it("shows the time of a task due today at a time, and Today for one without", () => {
     const timed = row(rent({ display_due_date: TODAY, due_date: TODAY, due_time: "09:30" }));
     expect(timed.li.querySelector("time")).toHaveTextContent(/^09:30$/);
-    expect(timed.li.querySelector("time")).not.toHaveClass("text-warn");
+    expect(timed.li.querySelector("time")!.firstElementChild).toHaveClass(
+      "bg-inverse",
+      "text-on-inverse",
+      "rounded-full",
+    );
     timed.unmount();
     const untimed = row(rent({ display_due_date: TODAY, due_date: TODAY }));
     expect(untimed.li.querySelector("time")).toHaveTextContent(/^Today$/);
@@ -112,7 +135,7 @@ describe("on desktop", () => {
     const { li } = row(rent({ due_date: null, display_due_date: null, is_recurring: false }));
     expect(li.querySelector("time")).toBeNull();
     const cell = line(li).lastElementChild!;
-    expect(cell).toHaveClass("w-[124px]");
+    expect(cell).toHaveClass("w-[104px]");
     expect(cell).toHaveTextContent("");
   });
 
@@ -155,18 +178,22 @@ describe("on desktop", () => {
     // after it, so that the project still ends at the due column.
     const link = within(li).getByRole("link", { name: "Gym" });
     expect(link).not.toHaveClass("flex-1");
-    expect(link).toHaveClass("min-w-0", "truncate", "mr-auto");
+    expect(link).toHaveClass("min-w-0", "truncate");
+    const column = link.parentElement!;
+    expect(column).toHaveClass("flex-[1_1_auto]", "min-w-0");
     // The project takes the room left, up to its own width...
     const text = within(li).getByText(name);
-    const project = text.parentElement!;
+    const project = text.parentElement!.parentElement!;
     expect(project).toHaveClass("flex-[1000000_1_0%]", "max-w-max");
+    expect(column.nextElementSibling).toBe(project);
     // ...between the bounds two invisible copies of its name set: 160 px of
-    // it at least (all of it, when shorter), 320 px at most. The name shown
-    // fills that box, and is cut in it.
+    // it at least (all of it, when shorter), 320 px at most, and its
+    // folder's 18 px. The name shown fills that box, and is cut in it.
     expect(project).toHaveAttribute("data-meta", name);
-    expect(project.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
-    expect(project.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
-    expect(text).toHaveClass("w-0", "min-w-full", "truncate", "text-meta", "text-muted");
+    expect(project.className).toMatch(/(^| )before:max-w-\[178px\]( |$)/);
+    expect(project.className).toMatch(/(^| )after:max-w-\[338px\]( |$)/);
+    expect(text.parentElement).toHaveClass("w-0", "min-w-full", "text-muted");
+    expect(text).toHaveClass("truncate");
     expect(text).toHaveAttribute("dir", "auto");
   });
 
@@ -215,24 +242,29 @@ describe("on a phone", () => {
     const link = within(li).getByRole("link", { name: "Pay rent" });
     expect(link).toHaveAttribute("href", "/task/" + t.id);
 
-    const meta = screen.getByText("Finance · P1 · repeats");
-    expect(meta).toHaveClass("text-meta", "text-muted", "truncate");
-    // The title's line holds the date, which takes what it needs from the
-    // title; the meta line runs under both, the row's whole width.
+    // The project under the title, with the repeat mark after it; the
+    // priority's pill and the date at the row's end, which take what they
+    // need from the title.
+    const project = screen.getByText("Finance");
+    expect(project).toHaveClass("truncate");
+    const meta = project.parentElement!;
+    expect(meta).toHaveClass("text-muted");
+    expect(link.parentElement!.nextElementSibling).toBe(meta);
+    expect(within(meta).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
     const due = li.querySelector("time")!;
     expect(due).toHaveTextContent(/^Fri 18 Dec$/);
-    expect(link.parentElement).toBe(due.parentElement);
-    expect(meta.parentElement).toBe(link.parentElement!.parentElement);
-    expect(link.parentElement!.nextElementSibling).toBe(meta);
-    // No badge and no repeat icon: they are words in the meta line.
-    expect(within(li).queryByRole("img", { name: "Repeats" })).toBeNull();
-    expect(line(li)).toHaveClass("min-h-[52px]");
+    expect(due).toHaveClass("shrink-0");
+    const badge = within(li).getByText("P1");
+    expect(badge.parentElement!.nextElementSibling).toBe(due);
+    expect(within(li).getByText("Priority 1")).toBeInTheDocument();
+    expect(line(li)).toHaveClass("min-h-[60px]");
   });
 
   it("leaves out of the meta line what the task does not have", () => {
     const { li } = row(rent({ priority: 4, is_recurring: false }), "phone");
-    expect(within(li).getByText("Finance")).toHaveClass("text-meta");
-    expect(li).not.toHaveTextContent("·");
+    expect(within(li).getByText("Finance")).toBeInTheDocument();
+    expect(within(li).queryByRole("img", { name: "Repeats" })).toBeNull();
+    expect(within(li).queryByText(/Priority/)).toBeNull();
   });
 
   it("completes with the checkbox, and shows completing as on desktop", async () => {
@@ -252,13 +284,13 @@ describe("on a phone", () => {
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  it("says an overdue date is overdue", () => {
+  it("says how late an overdue date is", () => {
     const { li } = row(
       rent({ due_date: "2026-11-27", display_due_date: "2026-11-27", is_overdue: true }),
       "phone",
     );
-    expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
-    expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
+    expect(li.querySelector("time")).toHaveTextContent(/^6 days late$/);
+    expect(li.querySelector("time")!.firstElementChild).toHaveClass("bg-warn-tint", "text-warn");
   });
 });
 
@@ -273,7 +305,10 @@ describe("the labels variant, on a project's screen", () => {
     const labels = within(li).getByText(
       (_, el) => el?.textContent === "#finance +2" && el.classList.contains("truncate"),
     );
-    expect(labels).toHaveClass("text-meta", "text-muted", "truncate");
+    expect(labels).toHaveClass("truncate");
+    expect(labels.parentElement).toHaveClass("text-muted");
+    // No folder: labels are not a project.
+    expect(labels.previousElementSibling).toBeNull();
     // The name takes its own direction, apart from the count after it.
     expect(labels.querySelector("bdi")).toHaveTextContent("#finance");
   });
@@ -285,14 +320,15 @@ describe("the labels variant, on a project's screen", () => {
     const text = within(li).getByText(
       (_, el) => el?.textContent === "#finance +1" && el.classList.contains("truncate"),
     );
-    const cell = text.parentElement!;
+    const cell = text.parentElement!.parentElement!;
     expect(cell).toHaveClass("flex-[1000000_1_0%]", "max-w-max");
     expect(cell).toHaveAttribute("data-meta", "#finance +1");
     expect(cell.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
     expect(cell.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
-    expect(text).toHaveClass("w-0", "min-w-full", "truncate");
-    // Then the due column, as on every row.
-    expect(cell.nextElementSibling).toHaveClass("w-[124px]");
+    expect(text.parentElement).toHaveClass("w-0", "min-w-full");
+    expect(text).toHaveClass("truncate");
+    // Then the repeat, priority and due columns, as on every row.
+    expect(line(li).querySelector("time")).toHaveClass("w-[104px]");
   });
 
   it("shows the one label alone, and nothing for a task with none", () => {
@@ -307,15 +343,19 @@ describe("the labels variant, on a project's screen", () => {
 
   it("puts the labels first on a phone's second line", () => {
     const { li } = row(rent({ labels: ["finance", "urgent"] }), "phone", { meta: "labels" });
-    expect(
-      within(li).getByText((_, el) => el?.textContent === "#finance +1 · P1 · repeats"),
-    ).toHaveClass("text-meta", "text-muted", "truncate");
+    const labels = within(li).getByText(
+      (_, el) => el?.textContent === "#finance +1" && el.classList.contains("truncate"),
+    );
+    expect(labels.parentElement!.firstElementChild).toBe(labels);
+    expect(within(labels.parentElement!).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
     expect(li).not.toHaveTextContent("Finance");
   });
 
   it("leaves a phone's line without labels to priority and repeat", () => {
     const { li } = row(rent({ labels: [] }), "phone", { meta: "labels" });
-    expect(within(li).getByText("P1 · repeats")).toBeInTheDocument();
+    expect(li).not.toHaveTextContent("#");
+    expect(within(li).getByText("P1")).toBeInTheDocument();
+    expect(within(li).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
   });
 });
 
@@ -327,24 +367,22 @@ describe("a task's description", () => {
     });
   const preview = (li: HTMLElement) => li.querySelector<HTMLElement>("[data-description-line]");
 
-  it("on desktop, starts after the title as one muted line of plain text, cut in the room left", () => {
+  it("on desktop, is one muted line of plain text under the title, cut at its column's width", () => {
     const { li } = row(described());
     const link = within(li).getByRole("link", { name: "Pay rent" });
     const shown = preview(li)!;
     expect(shown).toHaveTextContent(/^Before Book photos at the shop the form$/);
     expect(shown.querySelector("a, h1, h2, h3, strong, li")).toBeNull();
-    expect(shown.firstElementChild).toHaveClass("truncate", "text-meta", "text-muted");
-    // After the title and before the repeat mark, the badge and the project.
+    expect(shown).toHaveClass("truncate", "text-meta", "text-muted");
+    // Under the title, in its column, which it adds no width to...
     expect(link.nextElementSibling).toBe(shown);
-    expect(shown.nextElementSibling).toBe(within(li).getByRole("img", { name: "Repeats" }));
-    // It grows from nothing into the room the title leaves, and gives the
-    // line's gap back, so the title is never cut for it...
-    expect(shown).toHaveClass("flex-1", "min-w-0", "-ml-3", "overflow-hidden");
-    expect(link).toHaveClass("min-w-0", "truncate", "mr-auto");
-    // ...and the project outgrows it.
-    expect(within(li).getByText("Finance").parentElement).toHaveClass("flex-[1000000_1_0%]");
-    // The row's height is unchanged, and the phone's mark is not drawn.
-    expect(line(li)).toHaveClass("min-h-[38px]");
+    expect(shown).toHaveClass("w-0", "min-w-full");
+    expect(link.parentElement).toHaveClass("flex-col", "min-w-0");
+    // ...and the project outgrows that column.
+    expect(link.parentElement!.nextElementSibling).toHaveClass("flex-[1000000_1_0%]");
+    // The row's height is the same with or without it, and the phone's
+    // mark is not drawn.
+    expect(line(li)).toHaveClass("min-h-12");
     expect(within(li).queryByRole("img", { name: "Has a description" })).toBeNull();
   });
 
@@ -392,7 +430,6 @@ describe("a task's description", () => {
     const link = within(li).getByRole("link", { name: "Pay rent" });
     const mark = within(li).getByRole("img", { name: "Has a description" });
     expect(link.nextElementSibling).toBe(mark);
-    expect(mark.nextElementSibling).toBe(li.querySelector("time"));
     expect(mark).toHaveClass("text-muted", "shrink-0");
     expect(mark).toHaveAttribute("width", "13");
     expect(preview(li)).toBeNull();
@@ -415,30 +452,28 @@ describe("the due cell of an overdue task", () => {
     rent({ due_date: "2026-12-02", display_due_date: "2026-12-02", due_time, is_overdue: true });
 
   it.each(["desktop", "phone"] as const)(
-    "%s: due today at a time passed, it is the time, marked and said overdue",
+    "%s: due today at a time passed, it says it is late, and the time",
     (layout) => {
       const { li } = row(lateToday(), layout);
       const due = li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", TODAY);
-      expect(due).toHaveClass("text-warn", "font-semibold");
-      // "Overdue, " is for assistive technology only (VisuallyHidden, clipped
-      // to a 1 px box); on screen, the time.
-      expect(due).toHaveTextContent(/^Overdue, 09:00$/);
-      expect(within(due).getByText("Overdue,", { exact: false })).toHaveClass("sr-only");
+      expect(due.firstElementChild).toHaveClass("bg-warn-tint", "text-warn", "font-bold");
+      expect(due).toHaveTextContent(/^Late, 09:00$/);
     },
   );
 
   it.each(["desktop", "phone"] as const)(
-    "%s: due on an earlier day, it is the date and its time, marked and said overdue",
+    "%s: due on an earlier day, it says how many days late",
     (layout) => {
       const timed = row(earlierDay("09:00"), layout);
       const due = timed.li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", "2026-12-02");
-      expect(due).toHaveClass("text-warn", "font-semibold", "whitespace-nowrap", "shrink-0");
-      expect(due).toHaveTextContent(/^Overdue, Wed 2 Dec, 09:00$/);
+      expect(due).toHaveClass("whitespace-nowrap", "shrink-0");
+      expect(due.firstElementChild).toHaveClass("bg-warn-tint", "text-warn", "font-bold");
+      expect(due).toHaveTextContent(/^1 day late$/);
       timed.unmount();
       const untimed = row(earlierDay(null), layout);
-      expect(untimed.li.querySelector("time")).toHaveTextContent(/^Overdue, Wed 2 Dec$/);
+      expect(untimed.li.querySelector("time")).toHaveTextContent(/^1 day late$/);
     },
   );
 });

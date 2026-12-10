@@ -285,9 +285,9 @@ export function ScheduleGroup({
  */
 function headlineClass(layout: FieldLayout): string {
   return layout === "phone"
-    ? "flex min-h-14 w-full items-center gap-3 rounded-md text-left"
+    ? "flex min-h-14 w-full items-center gap-3 rounded-lg text-left"
     : cn(
-        "-mx-2 flex min-h-10 items-center gap-3 self-start rounded-md px-2 py-1 text-left",
+        "-mx-2 flex min-h-10 items-center gap-3 self-start rounded-lg px-2 py-1 text-left",
         "mouse-hover:bg-chip focus-visible:bg-chip aria-expanded:bg-chip",
       );
 }
@@ -349,7 +349,7 @@ function DueHeadline({
           <span className="flex min-w-0 flex-col gap-px">
             <span
               className={cn(
-                "font-semibold [overflow-wrap:anywhere]",
+                "font-bold [overflow-wrap:anywhere]",
                 phone ? "text-[17px] leading-6" : "text-[15.5px] leading-5",
                 overdue ? overdueDate : "text-fg",
               )}

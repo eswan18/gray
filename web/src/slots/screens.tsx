@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState } from "react";
 
 import { screenHeadingClass } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
+import { useLayout } from "@/lib/use-layout";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
@@ -71,13 +73,16 @@ export async function loadScreens(): Promise<void> {
  * what only the screen has (the page's name, say).
  */
 export function ScreenPending({ title }: { title?: string }) {
+  const layout = useLayout();
   return (
     <div aria-busy="true" className="flex flex-col gap-4">
-      {title === undefined ? (
-        <VisuallyHidden>Loading…</VisuallyHidden>
-      ) : (
-        <h1 className={screenHeadingClass}>{title}</h1>
-      )}
+      <Slab layout={layout} date={title === "Today" ? "pending" : undefined}>
+        {title === undefined ? (
+          <VisuallyHidden>Loading…</VisuallyHidden>
+        ) : (
+          <h1 className={screenHeadingClass}>{title}</h1>
+        )}
+      </Slab>
     </div>
   );
 }

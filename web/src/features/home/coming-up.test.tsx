@@ -220,15 +220,15 @@ describe("Coming up", () => {
     expect(screen.queryByRole("link", { name: /Show all/ })).toBeNull();
   });
 
-  it("gives a phone's day rows a 52 px height", () => {
+  it("gives a phone's day rows a 56 px height", () => {
     show(threeDays(), "phone");
-    expect(day(/^Fri 4 Dec/)).toHaveClass("min-h-[52px]");
+    expect(day(/^Fri 4 Dec/)).toHaveClass("min-h-[56px]");
   });
 
-  it("gives a desktop's day rows a 38 px height and a 12 px chevron that turns when open", async () => {
+  it("gives a desktop's day rows a 48 px height and a 12 px chevron that turns when open", async () => {
     const { user } = show(threeDays());
     const fri = day(/^Fri 4 Dec/);
-    expect(fri).toHaveClass("min-h-[38px]");
+    expect(fri).toHaveClass("min-h-12");
     const chevron = fri.querySelector("svg")!;
     expect(chevron).toHaveAttribute("aria-hidden", "true");
     expect(chevron).toHaveAttribute("width", "12");
@@ -417,8 +417,8 @@ describe("Beyond, at the end of Coming up", () => {
   });
 
   it.each([
-    ["desktop", "min-h-[38px]", "after:size-6"],
-    ["phone", "min-h-[52px]", "after:size-11"],
+    ["desktop", "min-h-12", "after:size-6"],
+    ["phone", "min-h-[56px]", "after:size-11"],
   ] as const)(
     "gives Beyond a day's toggle, its target the row's width, and its query a target of its own above it (%s)",
     (layout, height, target) => {

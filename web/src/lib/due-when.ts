@@ -46,3 +46,21 @@ export function dueAside(task: Pick<Task, "due_date">, today: DateString): strin
   if (task.due_date === today) return formatDate(task.due_date, today);
   return howFar(task.due_date, today);
 }
+
+/**
+ * An overdue row's words, in its pill (ui/task-row.tsx): how late it is,
+ * "2 days late", "1 day late", "3 weeks late", from the date it is shown
+ * on (display_due_date) and the account's today; one due today whose time
+ * has passed, "Late, 09:00". "" without a date.
+ */
+export function lateText(
+  task: Pick<Task, "display_due_date" | "due_time">,
+  today: DateString,
+): string {
+  const date = task.display_due_date;
+  if (date === null) return "";
+  if (date >= today) return task.due_time === null ? "Late" : `Late, ${task.due_time}`;
+  const far = howFar(date, today);
+  if (far === "") return "Late";
+  return `${far === "yesterday" ? "1 day" : far.replace(/ ago$/, "")} late`;
+}

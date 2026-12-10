@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { useProjects } from "@/api/hooks";
@@ -11,6 +11,8 @@ import { projectQuestion } from "@/features/manage/questions";
 import { deleteProject, renameProject } from "@/features/manage/writes";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { ScreenHeading } from "@/features/shell/screen-heading";
+import { HeadingBar } from "@/features/shell/pending";
+import { Slab } from "@/features/shell/slab";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import type { Layout } from "@/lib/use-layout";
 import { ActionsMenu, MoreButton, type MenuAction } from "@/ui/actions-menu";
@@ -22,8 +24,8 @@ export function deletedProjectToast(name: string): string {
 }
 
 /**
- * A project's heading on its own screen: its
- * name, the level-one heading, with its open count beside it, and at the
+ * A project's slab on its own screen: its
+ * name, the level-one heading, with its open count under it, and at the
  * right its ⋮, "Actions for the project “<name>”", once the project is
  * known, whose menu (a sheet on a phone) has Rename… and, but for the
  * personal project, Delete project…, as Manage's row has them.
@@ -46,16 +48,29 @@ export function ProjectHeading({
   layout,
   count,
   openTasks,
+  below,
+  aside,
+  pending = false,
 }: {
   /** The name to show: the cached projects', else the screen's data's. */
   name: string;
   /** The project, once known; until then there is no ⋮. */
   project: Project | undefined;
   layout: Layout;
-  /** The open count beside the name, once known. */
+  /** The open count under the name, once known. */
   count: { shown: string; said: string } | null;
+  /** What the slab holds under the count: the project's labels. */
+  below?: ReactNode;
+  /** What the slab holds at its right on desktop: quick add. */
+  aside?: ReactNode;
   /** The open count the delete question states; null when not known. */
   openTasks: number | null;
+  /**
+   * Neither the projects nor the screen's data has come: the heading is its
+   * line's skeleton, in its place, in the same slab, so that quick add in
+   * it is the same field once the name comes.
+   */
+  pending?: boolean;
 }) {
   const qc = useQueryClient();
   const gate = useRefetchGate();
@@ -112,33 +127,44 @@ export function ProjectHeading({
 
   return (
     <>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <ScreenHeading title={name} hidden={renaming && project !== undefined}>
-            {count && !renaming ? <HeadingCount shown={count.shown} said={count.said} /> : null}
-          </ScreenHeading>
-          {renaming && project ? (
-            <NameForm
-              what="project"
-              layout={layout}
-              current={project.name}
-              hint={(next) => anotherProjectNamed(projects.data, next, project.id)}
-              onSubmit={(next) => rename(project, next)}
-              onCancel={closeForm}
-            />
+      <Slab
+        layout={layout}
+        line={
+          count && !renaming ? <HeadingCount shown={count.shown} said={count.said} /> : undefined
+        }
+        below={below}
+        aside={aside}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {pending ? (
+              <HeadingBar />
+            ) : (
+              <ScreenHeading title={name} hidden={renaming && project !== undefined} />
+            )}
+            {renaming && project ? (
+              <NameForm
+                what="project"
+                layout={layout}
+                current={project.name}
+                hint={(next) => anotherProjectNamed(projects.data, next, project.id)}
+                onSubmit={(next) => rename(project, next)}
+                onCancel={closeForm}
+              />
+            ) : null}
+          </div>
+          {project && !renaming ? (
+            <ActionsMenu name={actionsName} title={name} actions={actions} layout={layout}>
+              <MoreButton
+                ref={more}
+                name={actionsName}
+                layout={layout}
+                className={layout === "phone" ? "-my-2 -mr-3" : "-my-0.5"}
+              />
+            </ActionsMenu>
           ) : null}
         </div>
-        {project && !renaming ? (
-          <ActionsMenu name={actionsName} title={name} actions={actions} layout={layout}>
-            <MoreButton
-              ref={more}
-              name={actionsName}
-              layout={layout}
-              className={layout === "phone" ? "-my-2 -mr-3" : "-my-1"}
-            />
-          </ActionsMenu>
-        ) : null}
-      </div>
+      </Slab>
       {question && project ? (
         <ConfirmDialog
           open={asking}

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { useHome } from "@/api/hooks";
+import { useHome, useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { Home } from "@/api/types.gen";
 import { useShownSections } from "@/features/complete/completions";
@@ -8,6 +8,9 @@ import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home
 import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { HeadingCount } from "@/features/home/heading-count";
+import { Slab, SlabDay } from "@/features/shell/slab";
+import { todayCountWords, todayLine } from "@/features/rail/rail-model";
 import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
 import { useProvisional } from "@/lib/snapshot";
 import { useLayout, type Layout } from "@/lib/use-layout";
@@ -41,7 +44,9 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
 
 /**
  * The Overview, at /, its
- * heading hidden: quick add, then the server's sections in the
+ * heading hidden: the slab, holding today's date, its weekday and how
+ * many are to do today and late, and quick add on desktop; then the
+ * strip of tasks just added and the server's sections in the
  * order it sends them, Beyond the last group of Coming up
  * (useLaidOutSections, as a project's screen lays them out), then on
  * desktop "? for keyboard shortcuts". While the home is
@@ -77,6 +82,11 @@ export function HomeScreen() {
   const selectedId = useSectionSelection(keys.home, ids);
   useRefreshFailure(home);
   const welcome = useWelcome();
+  // The account's today, the home's once it has answered.
+  const me = useMe();
+  const today = home.data?.today ?? me.data?.today;
+  const overdue = sections?.find((s) => s.key === "overdue")?.count ?? 0;
+  const dueToday = sections?.find((s) => s.key === "today")?.count ?? 0;
 
   let content;
   if (home.data && laidOut) {
@@ -115,8 +125,27 @@ export function HomeScreen() {
 
   return (
     <>
-      <ScreenHeading title={HOME_NAME} hidden />
-      <QuickAddSlot layout={layout} selectedId={selectedId} />
+      <Slab
+        layout={layout}
+        date={today}
+        line={
+          sections ? (
+            <HeadingCount
+              shown={todayLine(overdue + dueToday, overdue)}
+              said={todayCountWords(overdue + dueToday, overdue)}
+            />
+          ) : undefined
+        }
+        aside={
+          layout === "desktop" ? (
+            <QuickAddSlot layout={layout} selectedId={selectedId} part="field" />
+          ) : undefined
+        }
+      >
+        <ScreenHeading title={HOME_NAME} hidden />
+        {today ? <SlabDay date={today} layout={layout} /> : null}
+      </Slab>
+      <QuickAddSlot layout={layout} selectedId={selectedId} part="strip" />
       <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
       {layout === "desktop" && home.data ? <ShortcutsHint /> : null}
     </>

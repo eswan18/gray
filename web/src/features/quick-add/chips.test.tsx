@@ -197,7 +197,7 @@ it("draws the priority in the row's badge's bold, on a chip's ground and without
   const [due, priority] = within(list).getAllByRole("listitem").map(faceOf);
   const p2 = within(priority).getByText("P2");
   // The badge's size and weight (ui/priority-badge.tsx)...
-  expect(p2).toHaveClass("text-badge", "font-semibold");
+  expect(p2).toHaveClass("text-badge", "font-extrabold");
   // ...on the same ground as every other chip, and no border.
   expect(priority).toHaveClass("bg-chip");
   expect(priority.className).toBe(due.className);

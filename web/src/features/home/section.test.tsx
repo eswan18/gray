@@ -41,7 +41,8 @@ describe("a section", () => {
 
     const today = region("Today");
     const heading = within(today).getByRole("heading", { level: 2, name: "Today" });
-    expect(heading).toHaveClass("uppercase", "font-semibold", "text-small");
+    expect(heading).toHaveClass("font-extrabold", "tracking-heading");
+    expect(heading).not.toHaveClass("uppercase");
     expect(heading).not.toHaveClass("text-warn");
     // The count reads as "2 tasks"; the eye sees "2".
     expect(within(today).getByText("2 tasks")).toBeInTheDocument();
@@ -152,8 +153,8 @@ describe("a section", () => {
   });
 
   it.each([
-    ["desktop", "mb-2"],
-    ["phone", "mb-3.5"],
+    ["desktop", "mb-2.5"],
+    ["phone", "mb-3"],
   ] as const)(
     "leaves room under its heading's line before its rows, as its skeleton does (%s)",
     (layout, room) => {
@@ -215,8 +216,8 @@ describe("a section's query", () => {
       expect(query).toHaveTextContent(/^\u200B$/);
       expect(query.querySelector("svg")).toHaveClass(
         "inline-block",
-        "size-[1em]",
-        "align-[-0.136em]",
+        "size-[0.95em]",
+        "align-[-0.123em]",
       );
       expect(query).toHaveClass("relative", "after:absolute", target);
     },

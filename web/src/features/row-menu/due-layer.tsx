@@ -166,7 +166,7 @@ function DueSheet({
           )}
         >
           <div className="flex items-center gap-2">
-            <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-semibold">
+            <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-bold">
               {task.title}
             </Dialog.Title>
             <Dialog.Close asChild>

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
+import { rowSheet } from "@/ui/surface";
 import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
 
 /**
@@ -100,25 +101,25 @@ const ROW_WIDTHS = ["w-[52%]", "w-[38%]", "w-[64%]", "w-[45%]", "w-[30%]", "w-[5
 export function SkeletonRows({ layout, count }: { layout: Layout; count: number }) {
   const phone = layout === "phone";
   return (
-    <ul>
+    <ul className={rowSheet}>
       {Array.from({ length: count }, (_, i) => (
         <li
           key={i}
           className={cn(
-            "flex items-center border-t border-line",
-            phone ? "min-h-[52px] gap-1" : "min-h-[38px] gap-3",
+            "flex items-center border-t border-line first:border-t-0",
+            phone ? "min-h-[60px] gap-3 px-4" : "min-h-12 gap-3 py-1.5 pr-2.5 pl-4",
           )}
         >
           <span
             className={cn(
               "flex shrink-0 items-center justify-center",
-              phone ? "size-11 -ml-3" : "size-6 -m-[3px]",
+              phone ? "size-11 -ml-[9.5px]" : "size-6 -m-px",
             )}
           >
             <span
               className={cn(
-                "rounded-full border-[1.5px] border-line-strong",
-                phone ? "size-[21px]" : "size-[18px]",
+                "rounded-lg border-2 border-line-strong",
+                phone ? "size-[25px]" : "size-[22px]",
               )}
             />
           </span>

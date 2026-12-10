@@ -13,6 +13,8 @@ import type { Home } from "@/api/types.gen";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { countPill, sectionHeadingText } from "@/ui/section-heading";
+import { rowSheet } from "@/ui/surface";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
@@ -86,18 +88,28 @@ export function ManageSection({
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col">
-      <div className="flex items-baseline gap-2.5 pb-2">
-        <h2 id={id} className="text-small font-semibold tracking-[0.08em] text-fg uppercase">
+      <div className="flex items-center gap-2.5 pb-2.5">
+        <h2 id={id} className={sectionHeadingText}>
           {title}
         </h2>
         {count !== undefined ? (
-          <span className="text-small text-muted tabular-nums">
+          <span className={countPill}>
             <span aria-hidden="true">{count.n.toLocaleString("en-GB")}</span>
             <VisuallyHidden>{count.words}</VisuallyHidden>
           </span>
         ) : null}
       </div>
-      {children}
+      {/* On one sheet, as a list's rows are (ui/surface.ts): its first
+          line has no rule above it. */}
+      <div
+        className={cn(
+          rowSheet,
+          "flex flex-col px-4 pb-1",
+          "[&>:first-child]:border-t-0 [&>ul:first-child>li:first-child]:border-t-0",
+        )}
+      >
+        {children}
+      </div>
     </section>
   );
 }

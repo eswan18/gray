@@ -90,6 +90,11 @@ export function monthTitle(m: Month): string {
   return `${MONTH_NAMES[m.month - 1]} ${m.year}`;
 }
 
+/** date's weekday in full: "Tuesday". */
+export function weekdayName(date: DateString): string {
+  return WEEKDAY_NAMES[isoWeekday(date) - 1];
+}
+
 /** A day's name in full, as a calendar's day says it: "Tuesday 15 December 2026". */
 export function dayName(date: DateString): string {
   const d = civil(date);

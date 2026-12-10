@@ -101,7 +101,7 @@ func TestPhoneFieldsAreAtLeast16px(t *testing.T) {
 	h.Click(ValueButton("Title").Within(sheet))
 	h.WaitFocus(Field("Title").Within(sheet))
 	sizes := h.requireFieldTypes("the task's sheet, its title edited", "Title", "Add a comment")
-	assert.InDelta(t, 21, sizes["Title"], 0.01, "the title's editor keeps the heading's type")
+	assert.InDelta(t, 22, sizes["Title"], 0.01, "the title's editor keeps the heading's type")
 	h.Press("Escape")
 	h.WaitGone(Field("Title").Within(sheet))
 	h.Click(Button("Add a description").Within(sheet))

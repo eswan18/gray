@@ -51,7 +51,7 @@ export function DateTile({
       aria-hidden="true"
       data-date-tile=""
       className={cn(
-        "flex shrink-0 flex-col overflow-hidden rounded-md border bg-raised text-center",
+        "flex shrink-0 flex-col overflow-hidden rounded-lg border bg-raised text-center",
         tileBox[layout],
         overdue ? "border-warn" : "border-inverse",
       )}
@@ -59,7 +59,7 @@ export function DateTile({
       <span
         data-text={d === null ? "" : MONTHS_SHORT[d.month - 1]}
         className={cn(
-          "block h-[14px] text-[9.5px] leading-[14px] font-semibold tracking-[0.06em] uppercase",
+          "block h-[14px] text-[9.5px] leading-[14px] font-bold tracking-[0.06em] uppercase",
           "before:content-[attr(data-text)]",
           overdue ? "bg-warn text-raised" : "bg-inverse text-on-inverse",
         )}
@@ -67,7 +67,7 @@ export function DateTile({
       <span
         data-text={d === null ? "" : String(d.day)}
         className={cn(
-          "block font-semibold before:content-[attr(data-text)]",
+          "block font-extrabold before:content-[attr(data-text)]",
           phone ? "h-6 text-[17px] leading-6" : "h-5 text-[15px] leading-5",
           overdue ? "text-warn" : "text-fg",
         )}
@@ -83,7 +83,7 @@ export function EmptyTile({ layout }: { layout: FieldLayout }) {
       aria-hidden="true"
       data-date-tile=""
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-md border border-dashed border-control",
+        "flex shrink-0 items-center justify-center rounded-lg border border-dashed border-control",
         "text-muted",
         layout === "phone" ? "size-10" : "h-9 w-[34px]",
       )}

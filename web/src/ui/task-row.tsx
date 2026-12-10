@@ -1,4 +1,4 @@
-import { Repeat, Text } from "lucide-react";
+import { Folder, Repeat, Text } from "lucide-react";
 import {
   useCallback,
   useId,
@@ -16,13 +16,14 @@ import type { CompleteHow } from "@/features/complete/use-complete";
 import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
+import { lateText } from "@/lib/due-when";
 import { descriptionLine } from "@/lib/description-line";
 import { describedInSnapshot } from "@/lib/snapshot";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/features/phone/swipe-row";
 import { MoreButton, useRowMenu } from "@/features/row-menu/row-menu";
 import { cn } from "@/ui/cn";
-import { OverdueWords, overdueDate } from "@/ui/overdue";
+import { latePill } from "@/ui/overdue";
 import { PriorityBadge } from "@/ui/priority-badge";
 import { RoundCheck } from "@/ui/round-check";
 import { tellRowsWait, useRowsWait } from "@/ui/rows-wait";
@@ -64,15 +65,17 @@ export interface TaskRowProps {
 }
 
 /**
- * One task in a list. On desktop one line: the
- * round checkbox, the title (one line, cut with an ellipsis), the start
- * of its description (DescriptionLine), the repeat mark, the priority
- * badge, the project and the due date or time in a 124 px column
- * (DUE_COLUMN); the title and the project share what the line leaves
- * them, the title first (MetaCell), and the description has only what
- * they leave. On a phone two lines beside a 44 px checkbox: the title, a
- * mark when the task has a description, and the due date or time, then
- * the project, priority and repeat under both. The title is the link to the
+ * One task in a list, on its section's sheet, a faint rule above it but
+ * the first. On desktop one line: the square checkbox, the title (one
+ * line, cut with an ellipsis) with the start of its description under it
+ * (TitleColumn, DescriptionLine), then in columns that line up down the
+ * list the project with its folder (MetaCell), the repeat mark, the
+ * priority's pill and the due cell (DUE_COLUMN); the title and the
+ * project share what the line leaves them, the title first, and the
+ * description has what is left beside and under the title. On a phone
+ * the title, with a mark when the task has a description, over the
+ * project and the repeat mark, beside a 44 px checkbox, and the
+ * priority's pill and the due cell at the row's end. The title is the link to the
  * task, by its whole id, and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -159,16 +162,14 @@ export function TaskRow({
       // focus, and only there (DescriptionLine).
       aria-describedby={preview ? previewId : undefined}
       className={cn(
-        "min-w-0 truncate text-left",
+        "max-w-full min-w-0 truncate text-left font-medium",
         // Under a mouse or the keyboard's focus; a tap leaves none (index.css).
         "mouse-hover:underline focus-visible:underline",
         // The link's click area covers the line; the checkbox sits above it.
         "after:absolute after:inset-0 after:content-['']",
-        // On desktop as wide as its words, and cut only when the line has
-        // no room for them beside the project's least (MetaCell); the
-        // room left over lies after it. On a phone it shares its line with
-        // the date, which takes what it needs from it, and the mark after it.
-        phone ? "" : "mr-auto",
+        // As wide as its words, and cut only when the line has no room for
+        // them beside the project's least (MetaCell, TitleColumn).
+        phone ? "text-[16px]" : "self-start",
         done && "text-muted line-through",
       )}
       // Muted and struck over the check's time, the strike coming in with
@@ -225,6 +226,9 @@ export function TaskRow({
         // A grid of one row, so that it collapses from its own height to
         // nothing (grid-template-rows) without measuring it.
         "group/row grid grid-cols-1 border-line",
+        // The first row of its sheet has no rule above it: in a virtual
+        // list, the one at index 0, whichever is first in the document.
+        virtual ? virtual.index === 0 && "border-t-0!" : "[&:first-child]:border-t-0",
         leaving ? "grid-rows-[0fr] border-t-0 opacity-0" : "grid-rows-[1fr] border-t",
         (selected || advanced || menu.open) && "bg-chip",
       )}
@@ -240,48 +244,52 @@ export function TaskRow({
             data-row-line=""
             className={cn(
               "relative flex items-center",
-              phone ? "min-h-[52px] gap-1" : "min-h-[38px] gap-3",
+              phone ? "min-h-[60px] gap-3 px-4" : "min-h-12 gap-3 py-1.5 pr-2.5 pl-4",
             )}
           >
             {check}
             {phone ? (
-              <div className="flex min-w-0 flex-1 flex-col py-1.5">
-                <div className="flex min-w-0 items-baseline">
-                  {title}
-                  {described ? (
-                    <Text
-                      role="img"
-                      aria-label="Has a description"
-                      size={13}
-                      className="ml-1.5 shrink-0 self-center text-muted"
-                    />
-                  ) : null}
-                  <Due task={task} today={today} withinDay={withinDay} className="ml-auto pl-2" />
+              <>
+                <div className="flex min-w-0 flex-1 flex-col py-2">
+                  <div className="flex min-w-0 items-center">
+                    {title}
+                    {described ? (
+                      <Text
+                        role="img"
+                        aria-label="Has a description"
+                        size={13}
+                        className="ml-1.5 shrink-0 text-muted"
+                      />
+                    ) : null}
+                  </div>
+                  <PhoneMeta task={task} meta={meta} />
                 </div>
-                <PhoneMeta task={task} meta={meta} />
-              </div>
+                <PriorityBadge priority={task.priority} />
+                <Due task={task} today={today} withinDay={withinDay} className="" />
+              </>
             ) : (
               <>
-                {title}
-                {preview ? <DescriptionLine id={previewId} text={preview} /> : null}
-                {task.is_recurring ? (
-                  <Repeat
-                    role="img"
-                    aria-label="Repeats"
-                    size={13}
-                    className="shrink-0 text-muted"
-                  />
-                ) : null}
-                <PriorityBadge priority={task.priority} />
+                <TitleColumn>
+                  {title}
+                  {preview ? <DescriptionLine id={previewId} text={preview} /> : null}
+                </TitleColumn>
                 {meta === "labels" ? (
                   <MetaCell copy={labelsText(task.labels)}>
                     <LabelsWords labels={task.labels} />
                   </MetaCell>
                 ) : (
-                  <MetaCell copy={task.project_name} dir="auto">
+                  <MetaCell copy={task.project_name} dir="auto" icon>
                     {task.project_name}
                   </MetaCell>
                 )}
+                <span className="flex w-3.5 shrink-0 justify-center">
+                  {task.is_recurring ? (
+                    <Repeat role="img" aria-label="Repeats" size={13} className="text-muted" />
+                  ) : null}
+                </span>
+                <span className="flex w-[30px] shrink-0 justify-end">
+                  <PriorityBadge priority={task.priority} />
+                </span>
                 <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
               </>
             )}
@@ -296,18 +304,26 @@ export function TaskRow({
 const COLLAPSE = `${COLLAPSE_MS}ms ease-out`;
 
 /**
- * The start of the task's description on a desktop row's line, after
- * the title: descriptionLine's plain text, a React text child, muted and
- * small, cut with an ellipsis in whatever room the title and the project
- * leave it. It grows from nothing (flex-basis 0) into the room the title's
- * auto margin would take, so that it never takes any from the title, and
- * shrinks to nothing first; MetaCell outgrows it (its far larger
- * flex-grow), so that the project shows as much as without it. Its
- * margin takes back the line's gap before it and its words keep it as
- * padding, so that at no width it adds no space beside the title. It
- * takes its own direction (dir="auto"), and lies under the title's click
- * area. Hidden from assistive technology as text: the title's link reads
- * it as its description (aria-describedby), once, as the row takes focus.
+ * The desktop's title and, under it, the start of its description: a
+ * column that takes the title's width (the description adds none to it),
+ * grows only into what MetaCell, which outgrows it by far, leaves, and
+ * shrinks with the title, so that the title and the project share the
+ * line as before and the description has what is left beside the title
+ * as well as under it.
+ */
+function TitleColumn({ children }: { children: ReactNode }) {
+  return <div className="flex min-w-0 flex-[1_1_auto] flex-col items-start">{children}</div>;
+}
+
+/**
+ * The start of the task's description under the title on a desktop row:
+ * descriptionLine's plain text, a React text child, muted and small, cut
+ * with an ellipsis at the column's width, which it adds nothing to (w-0,
+ * min-w-full), on a 16 px line, so that with the title's it fits the
+ * row's 48 px and a row with a description is as tall as one without. It takes its own direction (dir="auto"), and lies under the
+ * title's click area. Hidden from assistive technology as text: the
+ * title's link reads it as its description (aria-describedby), once, as
+ * the row takes focus.
  */
 function DescriptionLine({ id, text }: { id: string; text: string }) {
   return (
@@ -316,9 +332,9 @@ function DescriptionLine({ id, text }: { id: string; text: string }) {
       aria-hidden="true"
       data-description-line=""
       dir="auto"
-      className="-ml-3 min-w-0 flex-1 overflow-hidden text-left"
+      className="block w-0 min-w-full truncate text-left text-meta leading-4 text-muted"
     >
-      <span className="block truncate pl-3 text-meta text-muted">{text}</span>
+      {text}
     </span>
   );
 }
@@ -368,68 +384,87 @@ function labelsText(labels: readonly string[]): string {
  * pseudo-element is no text of the page: not read out, found, selected or
  * copied, and drawn as text, never markup.
  */
-function MetaCell({ copy, dir, children }: { copy: string; dir?: "auto"; children: ReactNode }) {
+function MetaCell({
+  copy,
+  dir,
+  icon = false,
+  children,
+}: {
+  copy: string;
+  dir?: "auto";
+  /** The project's folder before its name, whose room the copies count too. */
+  icon?: boolean;
+  children: ReactNode;
+}) {
   return (
     <span
       data-meta={copy}
       className={cn(
-        // flex-grow beyond any other's on the line: DescriptionLine.
-        "max-w-max flex-[1000000_1_0%] text-meta",
-        "before:invisible before:block before:h-0 before:max-w-[160px] before:overflow-hidden",
+        // flex-grow beyond the title column's: TitleColumn.
+        "max-w-max flex-[1000000_1_0%] text-[13px]",
+        "before:invisible before:block before:h-0 before:overflow-hidden",
         "before:whitespace-nowrap before:content-[attr(data-meta)]",
-        "after:invisible after:block after:h-0 after:max-w-[320px] after:overflow-hidden",
+        "after:invisible after:block after:h-0 after:overflow-hidden",
         "after:[overflow-wrap:anywhere] after:content-[attr(data-meta)]",
+        icon
+          ? "before:max-w-[178px] before:pl-[18px] after:max-w-[338px] after:pl-[18px]"
+          : "before:max-w-[160px] after:max-w-[320px]",
       )}
     >
-      <span dir={dir} className="block w-0 min-w-full truncate text-meta text-muted">
-        {children}
+      <span className="flex w-0 min-w-full items-center gap-[5px] text-muted">
+        {icon ? <Folder aria-hidden="true" size={13} className="shrink-0" /> : null}
+        <span dir={dir} className="min-w-0 truncate">
+          {children}
+        </span>
       </span>
     </span>
   );
 }
 
 /**
- * The phone's second line, its parts joined by " · ": the project (or, in
- * the labels variant, the labels), then P1 to P3, then "repeats".
+ * The phone's second line, under the title: the project (or, in the
+ * labels variant, the labels), then the repeat mark; the priority and the
+ * date are pills at the row's end.
  */
 function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
-  const rest = [
-    task.priority >= 1 && task.priority <= 3 ? `P${task.priority}` : null,
-    task.is_recurring ? "repeats" : null,
-  ].filter((p): p is string => p !== null);
-  if (meta === "labels") {
-    return (
-      <span className="truncate text-left text-meta text-muted">
-        <LabelsWords labels={task.labels} />
-        {task.labels.length > 0 && rest.length > 0 ? " · " : null}
-        {rest.join(" · ")}
-      </span>
-    );
-  }
-  const parts = [task.project_name, ...rest].filter((p) => p !== "");
+  const repeat = task.is_recurring ? (
+    <Repeat role="img" aria-label="Repeats" size={12} className="ml-1.5 shrink-0" />
+  ) : null;
   return (
-    <span dir="auto" className="truncate text-left text-meta text-muted">
-      {parts.join(" · ")}
+    <span className="flex min-w-0 items-center pt-0.5 text-[13px] text-muted">
+      {meta === "labels" ? (
+        <span className="min-w-0 truncate text-left">
+          <LabelsWords labels={task.labels} />
+        </span>
+      ) : (
+        <span dir="auto" className="min-w-0 truncate text-left">
+          {task.project_name}
+        </span>
+      )}
+      {repeat}
     </span>
   );
 }
 
 /**
- * The desktop's due column, as wide as the widest text dueLabel gives: an
- * earlier day's date of another year with its time, overdue and so bold,
- * "10 May 2025, 23:59", 123.5 px in the app's Inter at 12.5 px (this
- * year's widest, "Wed 13 May, 23:59", is 118.5), so that every row's
- * project ends at one edge. On a phone the cell takes what it needs from
- * the title, which is cut.
+ * The desktop's due column, as wide as the widest of what it shows: a
+ * time's pill, a date in bold ("27 Nov 2027"), or an overdue pill ("11
+ * months late"), so that every row's project ends at one edge. On a phone
+ * the cell takes what it needs from the title, which is cut.
  */
-const DUE_COLUMN = "w-[124px]";
+const DUE_COLUMN = "w-[104px]";
+
+/** A time alone, "09:30", which a row draws as a pill. */
+const TIME = /^[0-9]{2}:[0-9]{2}$/;
 
 /**
- * The due cell, right-aligned in tabular figures: dueLabel's text in a
- * <time>, overdue as ui/overdue.tsx draws one (warn and bold, with a hidden
- * "Overdue, " before it) so
- * the meaning does not rest on colour; empty, but keeping its width on
- * desktop, when the task has no date.
+ * The due cell, right-aligned: a <time> holding what the row says of the
+ * date. A time is a pill in the inverse colours (in the face's own
+ * figures: its tabular ones set the colon as wide as a digit); a
+ * date ("Today", "Fri 18 Dec") bold words; an overdue date the warning's
+ * pill saying how late it is ("2 days late", lateText), so that its
+ * meaning is in its words as well as its colour. Empty, but keeping its
+ * width on desktop, when the task has no date.
  */
 function Due({
   task,
@@ -447,17 +482,23 @@ function Due({
     return <span className={cn("shrink-0", className)} />;
   }
   const overdue = task.is_overdue;
+  const words = overdue ? lateText(task, today) : label;
   return (
     <time
       dateTime={task.display_due_date}
-      className={cn(
-        "shrink-0 text-right text-meta whitespace-nowrap tabular-nums",
-        overdue ? overdueDate : "text-muted",
-        className,
-      )}
+      className={cn("flex shrink-0 justify-end text-[12.5px] whitespace-nowrap", className)}
     >
-      {overdue ? <OverdueWords /> : null}
-      {label}
+      <span
+        className={cn(
+          overdue
+            ? latePill
+            : TIME.test(label)
+              ? "inline-flex h-[22px] items-center rounded-full bg-inverse px-2.5 font-bold text-on-inverse"
+              : "font-bold text-fg",
+        )}
+      >
+        {words}
+      </span>
     </time>
   );
 }

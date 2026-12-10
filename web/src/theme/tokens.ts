@@ -8,37 +8,50 @@ export type Token = keyof (typeof palette)["light"];
  * a control, so they are in no pair; nor is scrim, which lies at 40% over
  * the page under a modal (ui/surface.ts) and dims it in either theme, as
  * inverse, light in the dark theme, would not.
+ *
+ * The grays step from the page (bg) to the sheets the rows lie on
+ * (raised), then chip and chipStrong (a row's highlight, a count's or P3's
+ * pill), mid (P2's pill, the date tile's strip, the slab's quieter words)
+ * and inverse, the slab and the strongest pills (P1, a time). In the dark
+ * theme the same steps run the other way round, the slab and P1 light on
+ * the dark page. warnTint is the overdue pill's ground, under warn's words.
  */
 export const palette = {
   light: {
-    bg: "#FAFAF8",
+    bg: "#F3F3F1",
     raised: "#FFFFFF",
-    fg: "#1C1C1A",
-    muted: "#62625C",
-    body: "#4A4A45",
-    line: "#E4E4DF",
-    lineStrong: "#D5D5CF",
+    fg: "#141413",
+    muted: "#5A5A54",
+    body: "#3C3C38",
+    line: "#EBEBE7",
+    lineStrong: "#D9D9D3",
     control: "#85857E",
-    chip: "#F0F0EC",
+    chip: "#EDEDE9",
+    chipStrong: "#DEDED9",
+    mid: "#B9B9B4",
     warn: "#A8421C",
-    inverse: "#1C1C1A",
-    onInverse: "#FAFAF8",
-    focus: "#1C1C1A",
-    scrim: "#1C1C1A",
+    warnTint: "#F7E5DD",
+    inverse: "#141413",
+    onInverse: "#FFFFFF",
+    focus: "#141413",
+    scrim: "#141413",
   },
   dark: {
-    bg: "#161615",
-    raised: "#1E1E1C",
+    bg: "#0F0F0E",
+    raised: "#1B1B19",
     fg: "#EDEDEA",
     muted: "#A3A39C",
     body: "#C9C9C3",
-    line: "#2E2E2B",
+    line: "#2A2A27",
     lineStrong: "#3A3A36",
-    control: "#74746E",
-    chip: "#242422",
+    control: "#77776F",
+    chip: "#282826",
+    chipStrong: "#33332F",
+    mid: "#5C5C56",
     warn: "#F0946A",
+    warnTint: "#3B241A",
     inverse: "#EDEDEA",
-    onInverse: "#161615",
+    onInverse: "#141413",
     focus: "#EDEDEA",
     scrim: "#000000",
   },
@@ -57,8 +70,12 @@ export const textPairs: ReadonlyArray<readonly [Token, Token]> = [
   ["warn", "bg"],
   ["warn", "raised"],
   ["warn", "chip"],
-  ["onInverse", "inverse"],
+  ["onInverse", "inverse"], // the slab's words, a time's pill, P1's
+  ["mid", "inverse"], // the slab's count line
   ["raised", "warn"], // an overdue date's tile: its month on the warning's strip
+  ["fg", "chipStrong"], // a section's count, in its pill
+  ["fg", "mid"], // P2's pill; the date tile's month on its strip
+  ["warn", "warnTint"], // the overdue pill: "2 days late"
 ];
 
 /** Non-text that identifies a control or its state, on what it sits on: 3:1 or more (WCAG 1.4.11). */
@@ -69,8 +86,12 @@ export const controlPairs: ReadonlyArray<readonly [Token, Token]> = [
   ["focus", "bg"],
   ["focus", "raised"],
   ["focus", "chip"],
-  ["muted", "bg"], // the checkbox's ring
+  ["muted", "bg"], // a quiet control's icon (a query's info, a row's ⋮)
   ["muted", "raised"],
   ["muted", "chip"],
   ["onInverse", "fg"], // a checked checkbox's check, on its fg fill
+  ["fg", "raised"], // the checkbox's square, on a sheet
+  ["fg", "bg"],
+  ["fg", "chip"], // on a selected row
+  ["onInverse", "inverse"], // the focus ring on the slab, which takes on-inverse as its focus colour
 ];

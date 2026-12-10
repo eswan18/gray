@@ -199,7 +199,7 @@ export function TaskProblem({
 }): ReactNode {
   return (
     <div className="flex flex-col items-start gap-2">
-      <Heading id={titleId} ref={headingRef} tabIndex={-1} className="font-semibold text-fg">
+      <Heading id={titleId} ref={headingRef} tabIndex={-1} className="font-bold text-fg">
         Couldn't open the task
       </Heading>
       <p className="text-muted">{isApiError(failure) ? failure.message : messages.server}</p>

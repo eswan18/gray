@@ -276,7 +276,11 @@ func TestQuickAddDetails(t *testing.T) {
 	var whole bool
 	h.measure(title, `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
 	assert.True(t, whole, "the title is never cut for the preview")
-	assert.Equal(t, h.Box(plain).Height, h.Box(described).Height, "the preview adds no height")
+	// Within the rows' borders: the first row of a sheet has none on top.
+	var heights []float64
+	h.Eval(`[...document.querySelectorAll('main li[id^="row-"]')].filter((li) => /^(Renew passport|Plain task)$/.test(li.querySelector("a[href]")?.textContent ?? "")).map((li) => li.clientHeight)`, &heights)
+	require.Len(t, heights, 2)
+	assert.Equal(t, heights[0], heights[1], "the preview adds no height")
 	assert.Zero(t, h.Count(Role("image", "Has a description")), "a desktop row has the preview, not the mark")
 	h.WaitSettled()
 	h.Axe("a row with its description's start")
@@ -651,10 +655,10 @@ func (tab *Tab) dueText(title string) string {
 
 // TestTodayHoldsWhatIsLate: the home's sections are by day (the owner's
 // decision). A task due today at a time passed is under
-// Today, first, its time marked and said overdue ("Overdue, 08:00"); one
-// due later today is under Today too, unmarked; one due yesterday, at a
-// time and without, is under Overdue, saying its date and its time. On a
-// phone the rows say the same, within the page's width. Skipping the late
+// Today, first, its time in the warning's pill, said late ("Late, 08:00");
+// one due later today is under Today too, unmarked; one due yesterday, at
+// a time and without, is under Overdue, saying how late ("1 day late"). On
+// a phone the rows say the same, within the page's width. Skipping the late
 // one, a daily task, moves it to tomorrow, and the toast says which was
 // skipped and where it went.
 func TestTodayHoldsWhatIsLate(t *testing.T) {
@@ -695,16 +699,22 @@ func TestTodayHoldsWhatIsLate(t *testing.T) {
 	assert.Less(t, later.Y, untimed.Y, "the untimed one last")
 
 	warn := h.Style(Heading("Overdue"), "color") // the warning colour, as Overdue's heading has it
-	assert.Equal(t, "Overdue, "+at(-2).String(), h.dueText("Stretch"), "late today: its time, said overdue")
-	assert.Equal(t, warn, h.Style(DueCell("Stretch"), "color"), "late today: in the warning colour")
-	assert.Equal(t, "600", h.Style(DueCell("Stretch"), "font-weight"), "late today: in bold")
+	// The due cell's words: their colour and weight, its pill's.
+	words := func(title, property string) string {
+		t.Helper()
+		var v string
+		h.measure(DueCell(title), `function (p) { return getComputedStyle(this.firstElementChild)[p]; }`, &v, property)
+		return v
+	}
+	assert.Equal(t, "Late, "+at(-2).String(), h.dueText("Stretch"), "late today: its time, said late")
+	assert.Equal(t, warn, words("Stretch", "color"), "late today: in the warning colour")
+	assert.Equal(t, "700", words("Stretch", "fontWeight"), "late today: in bold")
 	assert.Equal(t, at(2).String(), h.dueText("Call the bank"), "later today: its time, not overdue")
-	assert.NotEqual(t, warn, h.Style(DueCell("Call the bank"), "color"))
+	assert.NotEqual(t, warn, words("Call the bank", "color"))
 	assert.Equal(t, "Today", h.dueText("Water the plants"))
-	assert.Equal(t, "Overdue, "+dayLabel(yesterday)+", "+at(-1).String(), h.dueText("Send the invoice"),
-		"an earlier day: its date and its time")
-	assert.Equal(t, warn, h.Style(DueCell("Send the invoice"), "color"))
-	assert.Equal(t, "Overdue, "+dayLabel(yesterday), h.dueText("Book the dentist"))
+	assert.Equal(t, "1 day late", h.dueText("Send the invoice"), "an earlier day: how late it is")
+	assert.Equal(t, warn, words("Send the invoice", "color"))
+	assert.Equal(t, "1 day late", h.dueText("Book the dentist"))
 	// The date and time fit the desktop's column, whole, on one line, and
 	// end where every row's due cell ends.
 	invoice, dentist := h.Box(DueCell("Send the invoice")), h.Box(DueCell("Book the dentist"))
@@ -734,8 +744,8 @@ func TestTodayHoldsWhatIsLate(t *testing.T) {
 	h.Go("/")
 	h.WaitVisible(Row("Stretch again").Within(Section("Today")))
 	h.WaitVisible(Row("Send the invoice").Within(Section("Overdue")))
-	assert.Equal(t, "Overdue, "+at(-2).String(), h.dueText("Stretch again"))
-	assert.Equal(t, "Overdue, "+dayLabel(yesterday)+", "+at(-1).String(), h.dueText("Send the invoice"))
+	assert.Equal(t, "Late, "+at(-2).String(), h.dueText("Stretch again"))
+	assert.Equal(t, "1 day late", h.dueText("Send the invoice"))
 	var overflow bool
 	h.Eval(`document.documentElement.scrollWidth > document.documentElement.clientWidth`, &overflow)
 	assert.False(t, overflow, "the page scrolls sideways on a phone")

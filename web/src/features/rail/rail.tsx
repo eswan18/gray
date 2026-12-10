@@ -215,8 +215,8 @@ export function Rail() {
             mark={(line) => (
               <span
                 className={cn(
-                  "flex size-6 items-center justify-center rounded-md border text-small font-semibold",
-                  line.current ? "border-control" : "border-line-strong",
+                  "flex size-6 items-center justify-center rounded-md border text-small font-bold",
+                  line.current ? "border-current" : "border-line-strong",
                 )}
               >
                 <bdi>{line.letter}</bdi>
@@ -246,7 +246,7 @@ export function Rail() {
             aria-keyshortcuts="["
             onClick={toggleRailPin}
             className={cn(
-              "ml-2 mr-[7px] flex h-10 min-w-10 items-center rounded-md text-left whitespace-nowrap",
+              "ml-2 mr-[7px] flex h-10 min-w-10 items-center rounded-full text-left whitespace-nowrap",
               pinned ? "bg-chip text-fg" : "text-muted mouse-hover:bg-chip mouse-hover:text-fg",
             )}
           >
@@ -267,8 +267,8 @@ export function Rail() {
 }
 
 /**
- * A group of the rail, the projects or the saved filters: its name in
- * small caps while the rail is open (hidden from assistive technology,
+ * A group of the rail, the projects or the saved filters: its name, bold,
+ * while the rail is open (hidden from assistive technology,
  * which hears the list's own name), a rule while it is collapsed, both of
  * one height so that nothing moves as it opens; then its lines. Until its
  * list arrives, three lines' skeletons (ui/skeleton.tsx), unseen for a
@@ -304,9 +304,7 @@ function Group({
     <>
       <div aria-hidden="true" className="mt-1 flex h-8 shrink-0 items-end px-4 pb-1.5">
         {shown ? (
-          <span className="truncate text-small font-semibold tracking-[0.08em] text-muted uppercase">
-            {name}
-          </span>
+          <span className="truncate text-[13px] font-bold text-fg">{name}</span>
         ) : (
           <span className="mb-1 w-6 border-t border-line" />
         )}
@@ -338,9 +336,7 @@ function GroupSkeleton({ name, shown }: { name: string; shown: boolean }) {
     <div aria-hidden="true" data-skeleton="" className={cn(!seen && "invisible")}>
       <div className="mt-1 flex h-8 shrink-0 items-end px-4 pb-1.5">
         {shown ? (
-          <span className="truncate text-small font-semibold tracking-[0.08em] text-muted uppercase">
-            {name}
-          </span>
+          <span className="truncate text-[13px] font-bold text-fg">{name}</span>
         ) : (
           <span className="mb-1 w-6 border-t border-line" />
         )}
@@ -390,15 +386,17 @@ function RailLink({
       aria-current={line.current ? "page" : undefined}
       aria-describedby={line.description === null ? undefined : descriptionId}
       className={cn(
-        "ml-2 mr-[7px] flex h-10 items-center rounded-md whitespace-nowrap text-fg",
-        line.current ? "bg-chip font-medium" : "mouse-hover:bg-chip",
+        "ml-2 mr-[7px] flex h-10 items-center rounded-full whitespace-nowrap",
+        line.current
+          ? "bg-inverse font-bold text-on-inverse"
+          : "font-medium text-fg mouse-hover:bg-chip",
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
           "flex size-10 shrink-0 items-center justify-center",
-          line.current ? "text-fg" : "text-muted",
+          line.current ? "text-on-inverse" : "text-muted",
         )}
       >
         {children}
@@ -410,8 +408,14 @@ function RailLink({
         <span
           aria-hidden="true"
           className={cn(
-            "mr-3 ml-2 shrink-0 text-small tabular-nums",
-            line.warn ? "font-semibold text-warn" : "text-muted",
+            "mr-3.5 ml-2 shrink-0 text-small tabular-nums",
+            // On the current line's black pill, its own colour, bold: the
+            // warning's would not read on it.
+            line.current
+              ? "font-bold text-on-inverse"
+              : line.warn
+                ? "font-bold text-warn"
+                : "text-muted",
           )}
         >
           {countFigure(line.count)}

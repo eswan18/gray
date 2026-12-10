@@ -56,12 +56,12 @@ const PLACE_TEXT: Record<QueryPlace, string> = {
  *
  * The icon is drawn as a word of the count it follows: in the count's
  * font size, on the count's baseline (a zero-width space gives the button
- * that line), one em square, so that its ring (20/24 em across, its
- * stroke 1/12 em, as the count's regular strokes are) stands a little
- * over the capitals and figures beside it (0.73 em tall), and lowered
- * 0.136 em so that its centre is the capitals' middle (Inter's cap height
- * is 0.7275 em: 0.5 − 0.3638), where the eye reads "OVERDUE 2", not the
- * line box's, which sits lower. It never makes its line taller.
+ * that line), 0.95 em square, so that its ring (0.95 × 20/24 em across,
+ * its stroke 0.95/12 em) stands a little over the capitals and figures
+ * beside it (Schibsted Grotesk's cap height is 0.704 em: the ring is
+ * about 1.24 times it), and lowered 0.123 em so that its centre is the
+ * capitals' middle (0.475 − 0.352), where the eye reads "Overdue 2", not
+ * the line box's, which sits lower. It never makes its line taller.
  *
  * Its target is an ::after centred on the button, 24 px on desktop (WCAG
  * 2.5.8), 44 px on a phone, over the heading's words and the room around
@@ -106,7 +106,7 @@ export function SectionQuery({
           )}
         >
           {"\u200B"}
-          <Info aria-hidden="true" className="inline-block size-[1em] align-[-0.136em]" />
+          <Info aria-hidden="true" className="inline-block size-[0.95em] align-[-0.123em]" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -125,7 +125,7 @@ export function SectionQuery({
         >
           <div className="flex items-start justify-between gap-3">
             {/* Not in capitals, as a section's heading is: a screen reader names it as shown. */}
-            <p id={titleId} className="font-semibold text-fg [overflow-wrap:anywhere]">
+            <p id={titleId} className="font-bold text-fg [overflow-wrap:anywhere]">
               {name}
             </p>
             <Popover.Close asChild>

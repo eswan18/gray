@@ -30,7 +30,7 @@ export function SignInRefused({ reason }: { reason: Refusal }) {
       <ScreenHeading>{w.heading}</ScreenHeading>
       <p className="text-muted">{w.body}</p>
       <Button
-        variant="plain"
+        variant="primary"
         className={screenButton}
         // signInUrl drops an error the address still holds.
         onClick={() => browser.assign(signInUrl(location))}

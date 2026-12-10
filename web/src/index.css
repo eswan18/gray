@@ -17,60 +17,102 @@
 
 /* The palette. src/theme/tokens.ts holds the same values; tokens.test.ts
    checks that they agree and that every pair the app uses meets its
-   contrast ratio. */
+   contrast ratio.
+
+   The slab (features/shell/slab.tsx, data-slab) is drawn in the other
+   theme: the dark one on the light page, the light one on the dark page,
+   so that it is the loudest thing on either, and whatever lies in it
+   (quick add, buttons, the focus ring) takes its colours from the tokens
+   as anywhere else, every pair of which the contrast test covers in both
+   themes. What a part of the slab opens in place (the phone header's
+   account menu, data-unslab) is the page's theme again. */
 :root,
-:root[data-theme="light"] {
+:root[data-theme="light"],
+:root[data-theme="dark"] [data-slab],
+:root:not([data-theme="dark"]) [data-slab] [data-unslab] {
   color-scheme: light;
-  --gray-bg: #fafaf8;
+  --gray-bg: #f3f3f1;
   --gray-raised: #ffffff;
-  --gray-fg: #1c1c1a;
-  --gray-muted: #62625c;
-  --gray-body: #4a4a45;
-  --gray-line: #e4e4df;
-  --gray-line-strong: #d5d5cf;
+  --gray-fg: #141413;
+  --gray-muted: #5a5a54;
+  --gray-body: #3c3c38;
+  --gray-line: #ebebe7;
+  --gray-line-strong: #d9d9d3;
   --gray-control: #85857e;
-  --gray-chip: #f0f0ec;
+  --gray-chip: #edede9;
+  --gray-chip-strong: #deded9;
+  --gray-mid: #b9b9b4;
   --gray-warn: #a8421c;
-  --gray-inverse: #1c1c1a;
-  --gray-on-inverse: #fafaf8;
-  --gray-focus: #1c1c1a;
-  --gray-scrim: #1c1c1a;
+  --gray-warn-tint: #f7e5dd;
+  --gray-inverse: #141413;
+  --gray-on-inverse: #ffffff;
+  --gray-focus: #141413;
+  --gray-scrim: #141413;
 }
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root:not([data-theme="dark"]) [data-slab],
+:root[data-theme="dark"] [data-slab] [data-unslab] {
   color-scheme: dark;
-  --gray-bg: #161615;
-  --gray-raised: #1e1e1c;
+  --gray-bg: #0f0f0e;
+  --gray-raised: #1b1b19;
   --gray-fg: #ededea;
   --gray-muted: #a3a39c;
   --gray-body: #c9c9c3;
-  --gray-line: #2e2e2b;
+  --gray-line: #2a2a27;
   --gray-line-strong: #3a3a36;
-  --gray-control: #74746e;
-  --gray-chip: #242422;
+  --gray-control: #77776f;
+  --gray-chip: #282826;
+  --gray-chip-strong: #33332f;
+  --gray-mid: #5c5c56;
   --gray-warn: #f0946a;
+  --gray-warn-tint: #3b241a;
   --gray-inverse: #ededea;
-  --gray-on-inverse: #161615;
+  --gray-on-inverse: #141413;
   --gray-focus: #ededea;
   --gray-scrim: #000000;
 }
 /* Without theme.js (it failed to load), follow the system. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
+  :root:not([data-theme]),
+  :root:not([data-theme]) [data-slab] [data-unslab] {
     color-scheme: dark;
-    --gray-bg: #161615;
-    --gray-raised: #1e1e1c;
+    --gray-bg: #0f0f0e;
+    --gray-raised: #1b1b19;
     --gray-fg: #ededea;
     --gray-muted: #a3a39c;
     --gray-body: #c9c9c3;
-    --gray-line: #2e2e2b;
+    --gray-line: #2a2a27;
     --gray-line-strong: #3a3a36;
-    --gray-control: #74746e;
-    --gray-chip: #242422;
+    --gray-control: #77776f;
+    --gray-chip: #282826;
+    --gray-chip-strong: #33332f;
+    --gray-mid: #5c5c56;
     --gray-warn: #f0946a;
+    --gray-warn-tint: #3b241a;
     --gray-inverse: #ededea;
-    --gray-on-inverse: #161615;
+    --gray-on-inverse: #141413;
     --gray-focus: #ededea;
     --gray-scrim: #000000;
+  }
+  :root:not([data-theme]) [data-slab] {
+    color-scheme: light;
+    --gray-bg: #f3f3f1;
+    --gray-raised: #ffffff;
+    --gray-fg: #141413;
+    --gray-muted: #5a5a54;
+    --gray-body: #3c3c38;
+    --gray-line: #ebebe7;
+    --gray-line-strong: #d9d9d3;
+    --gray-control: #85857e;
+    --gray-chip: #edede9;
+    --gray-chip-strong: #deded9;
+    --gray-mid: #b9b9b4;
+    --gray-warn: #a8421c;
+    --gray-warn-tint: #f7e5dd;
+    --gray-inverse: #141413;
+    --gray-on-inverse: #ffffff;
+    --gray-focus: #141413;
+    --gray-scrim: #141413;
   }
 }
 
@@ -89,24 +131,35 @@
   --color-line-strong: var(--gray-line-strong);
   --color-control: var(--gray-control);
   --color-chip: var(--gray-chip);
+  --color-chip-strong: var(--gray-chip-strong);
+  --color-mid: var(--gray-mid);
   --color-warn: var(--gray-warn);
+  --color-warn-tint: var(--gray-warn-tint);
   --color-inverse: var(--gray-inverse);
   --color-on-inverse: var(--gray-on-inverse);
   --color-focus: var(--gray-focus);
   --color-scrim: var(--gray-scrim);
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
   /* SQL as typed: no ligature draws <= as ≤, or != as ≠, which no one can
      type back. */
   --font-mono--font-feature-settings: "calt" 0, "liga" 0;
   --text-meta: 12.5px;
   --text-small: 12px;
-  --text-badge: 11px;
+  --text-badge: 11.5px;
   --text-sql: 11.5px;
   --spacing: 4px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* The radii, from a key hint's to the slab's; a pill is rounded-full. A
+     field's box is md, a popover's lg, a dialog's and a sheet of rows' xl,
+     the slab's 2xl. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
+  /* Schibsted Grotesk's heavy headings sit tighter than its text. */
+  --tracking-heading: -0.02em;
+  --tracking-display: -0.03em;
   /* A skeleton's breath (ui/skeleton.tsx), only where motion is welcome. */
   --animate-skeleton: gray-skeleton 1.6s ease-in-out infinite;
   @keyframes gray-skeleton {
@@ -176,8 +229,8 @@
 }
 
 /* A task checked off (features/complete/timing.ts has the times, which the
-   elements' own styles give): the ring sweeping round its box from the
-   length of its circle (--gray-sweep, ui/round-check.tsx), the title's
+   elements' own styles give): the stroke travelling round its square from
+   its path's whole length (--gray-sweep, ui/round-check.tsx), the title's
    strike coming in, and a row put back opening out again (ui/task-row.tsx). */
 @keyframes gray-sweep {
   from {

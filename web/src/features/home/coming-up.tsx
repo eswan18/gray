@@ -7,6 +7,8 @@ import { SectionQuery } from "@/features/home/section-query";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import { formatDay } from "@/lib/dates";
 import { cn } from "@/ui/cn";
+import { sectionHeadingText } from "@/ui/section-heading";
+import { rowSheet } from "@/ui/surface";
 import { TaskRow } from "@/ui/task-row";
 
 /** What Coming up says when none of its seven days has a task: Upcoming's words too. */
@@ -35,12 +37,7 @@ export function ComingUp(props: SectionProps) {
       {props.section.days.length > 0 ? (
         <Days {...props} />
       ) : (
-        <p
-          className={cn(
-            "border-t border-line text-muted",
-            layout === "phone" ? "py-3" : "py-[9px]",
-          )}
-        >
+        <p className={cn("px-4 text-muted", layout === "phone" ? "py-4" : "py-3.5")}>
           {NOTHING_THIS_WEEK}
         </p>
       )}
@@ -64,7 +61,7 @@ function Days({
   const base = useId();
   const phone = layout === "phone";
   return (
-    <ul aria-label={`${section.name}, by day`}>
+    <ul aria-label={`${section.name}, by day`} className="[&>li:first-child]:border-t-0">
       {section.days.map((day) => {
         const open = openDays.has(day.date);
         const listId = `${base}-${day.date}`;
@@ -84,8 +81,8 @@ function Days({
                 aria-controls={listId}
                 onClick={() => onToggleDay(day.date)}
                 className={cn(
-                  "flex w-full items-center gap-2 text-left",
-                  phone ? "min-h-[52px]" : "min-h-[38px]",
+                  "flex w-full items-center gap-2.5 px-4 text-left font-bold",
+                  phone ? "min-h-[56px]" : "min-h-12",
                 )}
               >
                 <ChevronRight
@@ -98,10 +95,10 @@ function Days({
                   )}
                 />
                 <span>{formatDay(day.date)}</span>{" "}
-                <span className="text-meta text-muted">{tasksText(day.count)}</span>
+                <span className="text-meta font-normal text-muted">{tasksText(day.count)}</span>
               </button>
             </h3>
-            <ul id={listId} hidden={!open}>
+            <ul id={listId} hidden={!open} className="border-t border-line">
               {open
                 ? tasks.map((t) => (
                     <TaskRow
@@ -121,7 +118,7 @@ function Days({
                 : null}
             </ul>
             {open && day.count > tasks.length ? (
-              <div className={cn("flex", phone ? "pb-1" : "pb-2")}>
+              <div className={cn("flex border-t border-line px-4", phone ? "pb-1" : "py-2")}>
                 <ShowAll section={section} layout={layout} projectId={scope?.projectId} />
               </div>
             ) : null}
@@ -175,10 +172,10 @@ function BeyondGroup({
             aria-controls={panelId}
             onClick={onToggle}
             className={cn(
-              "flex items-center gap-2 text-left",
+              "flex items-center gap-2.5 pl-4 text-left font-bold",
               // The row's whole width is the toggle's target, as a day's is.
               "after:absolute after:inset-0 after:content-['']",
-              phone ? "min-h-[52px]" : "min-h-[38px]",
+              phone ? "min-h-[56px]" : "min-h-12",
             )}
           >
             <ChevronRight
@@ -191,7 +188,7 @@ function BeyondGroup({
               )}
             />
             <span>{section.name}</span>{" "}
-            <span className="text-meta text-muted">{tasksText(section.count)}</span>
+            <span className="text-meta font-normal text-muted">{tasksText(section.count)}</span>
           </button>
         </h3>
         <SectionQuery
@@ -205,7 +202,7 @@ function BeyondGroup({
       <div id={panelId} hidden={!open}>
         {open ? (
           <>
-            <ul>
+            <ul className="border-t border-line">
               {section.tasks.map((t) => (
                 <TaskRow
                   key={t.id}
@@ -221,7 +218,7 @@ function BeyondGroup({
               ))}
             </ul>
             {section.count > section.tasks.length ? (
-              <div className={cn("flex", phone ? "pb-1" : "pb-2")}>
+              <div className={cn("flex border-t border-line px-4", phone ? "pb-1" : "py-2")}>
                 <ShowAll section={section} layout={layout} projectId={scope?.projectId} />
               </div>
             ) : null}
@@ -264,12 +261,17 @@ export function UpcomingDays({
         const tasks = section.tasks.filter((t) => t.display_due_date === day.date);
         return (
           <section key={day.date} aria-labelledby={headingId} className="flex flex-col">
-            <h2 id={headingId} className={cn("font-semibold", phone ? "mb-1" : "mb-2")}>
+            <h2
+              id={headingId}
+              className={cn(sectionHeadingText, phone ? "mb-3 px-1" : "mb-2.5 px-3.5")}
+            >
               <span>{formatDay(day.date)}</span>{" "}
-              <span className="text-meta font-normal text-muted">· {tasksText(day.count)}</span>
+              <span className="text-[15px] font-medium tracking-normal text-muted">
+                · {tasksText(day.count)}
+              </span>
             </h2>
             {tasks.length > 0 ? (
-              <ul>
+              <ul className={rowSheet}>
                 {tasks.map((t) => (
                   <TaskRow
                     key={t.id}

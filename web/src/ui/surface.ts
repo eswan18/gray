@@ -21,7 +21,7 @@ export const scrim = "fixed inset-0 z-40 bg-scrim/40";
  */
 export const popover = cn(
   "rounded-lg border border-line-strong bg-raised text-fg",
-  "shadow-[0_6px_20px_rgba(0,0,0,0.14)]",
+  "shadow-[0_10px_28px_rgba(0,0,0,0.16)]",
 );
 
 /**
@@ -31,8 +31,8 @@ export const popover = cn(
  */
 export const dialog = cn(
   "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] -translate-x-1/2 -translate-y-1/2",
-  "flex-col overflow-y-auto rounded-lg border border-line-strong bg-raised p-5 text-fg",
-  "shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
+  "flex-col overflow-y-auto rounded-xl border border-line-strong bg-raised p-6 text-fg",
+  "shadow-[0_12px_40px_rgba(0,0,0,0.24)]",
 );
 
 /**
@@ -44,10 +44,17 @@ export const dialog = cn(
  */
 export const sheet = cn(
   "fixed inset-x-0 bottom-0 flex flex-col",
-  "rounded-t-lg border-t border-line bg-raised text-fg shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
+  "rounded-t-2xl border-t border-line bg-raised text-fg shadow-[0_-4px_18px_rgba(0,0,0,0.14)]",
   "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
   "motion-safe:starting:translate-y-full",
 );
 
-/** A dialog's title, the same in every dialog. */
-export const dialogTitle = "text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]";
+/** A dialog's title, the same in every dialog: heavy, as every heading is. */
+export const dialogTitle =
+  "text-[18px] leading-[1.25] font-extrabold tracking-heading [overflow-wrap:anywhere]";
+
+/**
+ * A sheet of rows: the white rounded ground a section's rows lie on, one
+ * per section, never one per row; the rows are separated by faint rules.
+ */
+export const rowSheet = "overflow-clip rounded-xl bg-raised";

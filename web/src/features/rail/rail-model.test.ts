@@ -11,6 +11,7 @@ import {
   readsTheHome,
   screenName,
   todayCountWords,
+  todayLine,
   upcomingCountWords,
   type Screen,
 } from "@/features/rail/rail-model";
@@ -53,6 +54,14 @@ describe("the counts in words", () => {
     expect(todayCountWords(1, 1)).toBe("1 task, 1 overdue");
     expect(todayCountWords(0, 0)).toBe("0 tasks");
     expect(todayCountWords(1200, 1001)).toBe("1,200 tasks, 1,001 overdue");
+  });
+
+  it("say the slab's line for today: to do and late, nothing when there is nothing", () => {
+    expect(todayLine(7, 1)).toBe("7 to do today, 1 late");
+    expect(todayLine(3, 0)).toBe("3 to do today");
+    expect(todayLine(1, 1)).toBe("1 to do today, 1 late");
+    expect(todayLine(0, 0)).toBe("");
+    expect(todayLine(1200, 1001)).toBe("1,200 to do today, 1,001 late");
   });
 
   it("say Upcoming's tasks and a project's open tasks", () => {

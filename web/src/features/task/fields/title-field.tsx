@@ -20,8 +20,8 @@ const NAMES = ["title"] as const;
  * which is smaller.
  */
 const size: Record<FieldLayout, string> = {
-  desktop: "text-[19px]! leading-[1.3] font-semibold",
-  phone: "text-[21px]! leading-[1.3] font-semibold",
+  desktop: "text-[20px]! leading-[1.3] font-extrabold tracking-heading",
+  phone: "text-[22px]! leading-[1.3] font-extrabold tracking-heading",
 };
 
 /**

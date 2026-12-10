@@ -9,10 +9,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 import type { DateString, Task } from "@/api/types.gen";
 import type { CompleteHow } from "@/features/complete/use-complete";
 import type { Layout } from "@/lib/use-layout";
+import { cn } from "@/ui/cn";
+import { rowSheet } from "@/ui/surface";
 import { TaskRow } from "@/ui/task-row";
 
-/** A row's height with its top rule: the row anatomy's 38 px (52 px on a phone) and 1 px. */
-export const ROW_HEIGHT: Record<Layout, number> = { desktop: 39, phone: 53 };
+/** A row's height with its top rule: the row anatomy's 48 px (60 px on a phone) and 1 px. */
+export const ROW_HEIGHT: Record<Layout, number> = { desktop: 49, phone: 61 };
 /** Rows mounted beyond each edge of the window. */
 const OVERSCAN = 10;
 /** How near the end of the rows here the window may come before the next page is asked for. */
@@ -189,7 +191,7 @@ export function Results({
       aria-label={label}
       onFocus={onFocus}
       onBlur={onBlur}
-      className="relative w-full"
+      className={cn(rowSheet, "relative w-full")}
       style={{ height: virtualizer.getTotalSize() }}
     >
       {rows.map((row) => {

@@ -248,11 +248,11 @@ describe("saving", () => {
   });
 });
 
-it("draws Save as every dialog draws its confirm, in the button's own weight", () => {
-  // The question dialogs' confirm (Delete, Move) is a plain button with no
-  // weight of its own (features/task/confirm-dialog.tsx).
+it("draws Save as every dialog draws its confirm, the primary pill", () => {
+  // The question dialogs' confirm (Move) is the primary pill too
+  // (features/task/confirm-dialog.tsx); a delete's is the danger one.
   setup();
-  expect(save().className).not.toMatch(/(^| )font-/);
+  expect(save()).toHaveClass("bg-inverse", "text-on-inverse", "rounded-full");
 });
 
 it("gives a phone 44 px targets", () => {

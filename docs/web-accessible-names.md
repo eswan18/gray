@@ -113,10 +113,17 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 - A visually hidden level-one heading "Overview", which names the page
   ("Overview · Gray"). Nothing a person sees calls this screen "Home": a
-  project may be named Home.
-- Quick add: field "Add a task" (desktop). On a phone, button "Add a
-  task", opening dialog "Add a task", which holds its own field "Add a
-  task" and a button "Add". Escape in the desktop field leaves it.
+  project may be named Home. In its place the eye sees the account's
+  today: a calendar's leaf and the weekday, hidden from assistive
+  technology but for a visually hidden "Wednesday 9 December 2026", and
+  under it the count line ("8 to do today, 2 late"), said as the rail
+  says Today's count (`8 tasks, 2 overdue`).
+- Quick add: field "Add a task" (desktop), and in Tab's order after it
+  (and after "Details" and "More") the button "Add", which More, open,
+  moves to the end of its fields. On a phone, the button "Add a task"
+  (showing "Add"), opening dialog "Add a task", which holds its own
+  field "Add a task" and a button "Add". Escape in the desktop field
+  leaves it.
 - Quick add's details: the field "Details" (a textarea, placeholder "Add
   details…"), under "Add a task" once it holds more than white space, or
   while the details hold anything, in either layout; the next stop in
@@ -149,9 +156,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   disabled (still named), and `x`, `.`, Shift+F10 and the menu key show
   the toast "Your tasks are updating." instead of acting.
 - Each section is a `<section>` labelled by its heading (role `region`):
-  "Overdue", "Today", "Coming up" (styled in capitals; the suite compares
-  ignoring case). Beyond is no region: it is Coming up's last group
-  (below).
+  "Overdue", "Today", "Coming up" (the suite compares ignoring case).
+  Beyond is no region: it is Coming up's last group (below).
 - Each section's query is an info icon on its heading's line, right
   after the count, a button named "Show the query for <Section>: <the
   clause, whole>" (`aria-haspopup="dialog"`), before the section's rows
@@ -191,12 +197,13 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   seven days says "Nothing due in the next seven days.", above Beyond
   when Beyond has tasks.
 - A row's due cell is a `time` element, unnamed, whose text is what the
-  row says of the due date: "09:00" or "Today" for today, an earlier
-  day's date with its time when it has one ("Fri 4 Dec, 09:00"), a later
-  day's date alone. Overdue, it begins with the visually hidden
-  "Overdue, ": "Overdue, 09:00" under Today once 09:00 has passed,
-  "Overdue, Fri 4 Dec, 09:00" under Overdue. The suite reads it as
+  row says of the due date: "09:00" or "Today" for today, a later day's
+  date alone ("Fri 4 Dec"). Overdue, it says how late, in words: "Late,
+  09:00" under Today once 09:00 has passed, "2 days late" ("1 day late",
+  "3 weeks late") under Overdue. The suite reads it as
   `DueCell(<title>)`.
+- A row's priority is its pill's "P1", with a visually hidden "Priority
+  1"; its repeat mark the image "Repeats", on a phone too.
 - On desktop, the foot's button "? for keyboard shortcuts" opens the
   dialog "Keyboard shortcuts", as the `?` key does.
 - The welcome, for an account that has never had a task, under quick add
@@ -214,8 +221,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## Today
 
-- Heading "Today", with its count beside it, said `5 tasks, 2 overdue`
-  as the rail says it.
+- Heading "Today", with its count line under it ("5 to do today, 2
+  late"), said `5 tasks, 2 overdue` as the rail says it.
 - The Overview's sections "Overdue" (when not empty) and "Today", as the
   Overview has them; with neither holding a task, "Nothing due today."
 - Quick add's field keeps its name "Add a task" (its placeholder "Add a
@@ -223,9 +230,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## Upcoming
 
-- Heading "Upcoming", its count said `3 tasks`, and after it the query's
-  button "Show the query for Upcoming: <the clause>", opening the dialog
-  "Upcoming".
+- Heading "Upcoming", its count line under it, shown and said `3 tasks`,
+  and after the count the query's button "Show the query for Upcoming:
+  <the clause>", opening the dialog "Upcoming".
 - Each day with tasks is a section (role `region`) named by its level-two
   heading, the day and its count: `Sat 5 Dec · 2 tasks`. A row there has
   no due cell, or its time alone.
@@ -234,8 +241,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## A project's screen
 
-- Heading, the project's name, its count beside it ("8 open", said `8
-  open tasks`).
+- Heading, the project's name, its count line under it, shown and said
+  `8 open tasks`.
 - The list "Labels of <name>" of the project's labels as text, then the
   button "New label…" and its form (see "A new project or label").
 - The sections "Overdue" and "Later" (each when not empty), "Today" and
@@ -262,10 +269,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## A saved filter's screen
 
-- Heading, the filter's name, its count beside it ("6", said `6 tasks`;
-  `1,000 tasks so far` while pages remain), and after it the query's
-  button "Show the query for <name>: <the clause>", opening the dialog
-  "<name>".
+- Heading, the filter's name, its count line under it, shown and said
+  `6 tasks` (`1,000 tasks so far` while pages remain), and after the
+  count the query's button "Show the query for <name>: <the clause>",
+  opening the dialog "<name>".
 - Its tasks in the list "Tasks"; "No tasks match this filter." when none
   does.
 - A run the server refuses: a `role="alert"` saying "This filter doesn't
@@ -536,7 +543,7 @@ Every row's, wherever rows are.
 ## Managing
 
 - Manage: heading "Manage"; the regions "Projects", "Labels" and "Saved
-  filters" (styled in capitals). Each section's `role="status"` line
+  filters". Each section's `role="status"` line
   says what was just done there: "Created the project “Garden”.",
   "Renamed the project “Garden” to “Allotment”.", "Deleted the project
   “Garden”.", "Created the label “urgent” in Work.", "Deleted the label
@@ -604,9 +611,9 @@ Every row's, wherever rows are.
   only playing reaches. The figure's text as shown holds its description
   too, which names every line: read the picture without it (`shownOf`).
 - Chrome names an element by its text as shown, so a caption styled in
-  capitals names what it labels in capitals: the welcome's figure is named
-  in words ("An example") for that reason, as the sections' headings are
-  found ignoring case.
+  capitals would name what it labels in capitals: the welcome's figure is
+  named in words of its own ("An example"), and the sections' headings
+  are found ignoring case, so that neither hangs on the style.
 - A list whose page is inert (the task panel over the page, a phone's task
   sheet over it) is out of the accessibility tree: its rows cannot be found
   while it is.

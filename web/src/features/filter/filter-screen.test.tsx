@@ -65,17 +65,19 @@ describe("a saved filter's screen", () => {
     const h1 = await screen.findByRole("heading", { level: 1, name: "Urgent" });
     await waitFor(() => expect(document.title).toBe("Urgent · Gray"));
     await screen.findByRole("link", { name: "Quote for the fence" });
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("2")).toHaveAttribute("aria-hidden", "true");
-    expect(within(count).getByText("2 tasks")).toBeInTheDocument();
+    // The count in the slab's line under the heading, shown and said.
+    const slab = h1.closest<HTMLElement>("[data-slab]")!;
+    const [shown, said] = within(slab).getAllByText("2 tasks");
+    expect(shown).toHaveAttribute("aria-hidden", "true");
+    expect(said).toHaveClass("sr-only");
     // The query right after the count, kept with it; no line of SQL.
     const query = screen.getByRole("button", { name: `Show the query for Urgent: ${CLAUSE}` });
-    expect(count).toContainElement(query);
+    expect(shown.parentElement!.nextElementSibling).toBe(query);
     expect(screen.queryByText(CLAUSE)).toBeNull();
-    // Edit at the right of the heading's line.
-    const line = h1.closest("div")!.parentElement!.parentElement!;
-    expect(line).toContainElement(screen.getByRole("button", { name: "Edit filter" }));
-    expect(line).toHaveClass("justify-between");
+    // Edit at the right of the heading's line, after the query in Tab's order.
+    const edit = screen.getByRole("button", { name: "Edit filter" });
+    expect(slab).toContainElement(edit);
+    expect(query.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(query);
     const surface = await screen.findByRole("dialog", { name: "Urgent" });
     expect(surface).toHaveTextContent(`Query${CLAUSE}`);
@@ -123,7 +125,8 @@ describe("a saved filter's screen", () => {
     show({ tasks: ok([]) });
     expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
     const h1 = screen.getByRole("heading", { level: 1, name: "Urgent" });
-    expect(within(h1.nextElementSibling as HTMLElement).getByText("0 tasks")).toBeInTheDocument();
+    const slab = h1.closest<HTMLElement>("[data-slab]")!;
+    expect(within(slab).getAllByText("0 tasks")).toHaveLength(2);
   });
 
   it("counts a full page as so far, more coming as the list is scrolled", async () => {
@@ -131,9 +134,8 @@ describe("a saved filter's screen", () => {
     show({ tasks: ok(page) });
     const h1 = await screen.findByRole("heading", { level: 1, name: "Urgent" });
     await screen.findByRole("link", { name: "Task 1" });
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("1,000 so far")).toBeInTheDocument();
-    expect(within(count).getByText("1,000 tasks so far")).toBeInTheDocument();
+    const slab = h1.closest<HTMLElement>("[data-slab]")!;
+    expect(within(slab).getAllByText("1,000 tasks so far")).toHaveLength(2);
   });
 
   it("reads its tasks again through the refetch gate, after a completion's undo window", async () => {

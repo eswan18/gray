@@ -11,30 +11,28 @@ import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home
 import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { ProjectHeading } from "@/features/project/project-actions";
 import { ProjectLabels } from "@/features/project/project-labels";
-import { countFigure, projectCountWords } from "@/features/rail/rail-model";
+import { projectCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { useBehindTask } from "@/features/shell/screen-heading";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
-import { HeadingBar } from "@/features/shell/pending";
 
-/** "8 open", as the heading shows its count; "8 open tasks", as it is said, and as the rail says it. */
+/** "8 open tasks", as the slab shows and says its count, and as the rail says it. */
 function openWords(n: number): { shown: string; said: string } {
-  return { shown: `${countFigure(n)} open`, said: projectCountWords(n) };
+  return { shown: projectCountWords(n), said: projectCountWords(n) };
 }
 
 /**
  * A project's screen, at /projects/<id>, shown afresh
  * for each project, top to bottom:
  *
- *   - the heading, the project's name, with its open count beside it ("8
- *     open"), the sum of its sections' counts, which together hold every
- *     open task of the project, and its ⋮, to rename or
- *     delete it (ProjectHeading);
- *   - its labels, and "New label…" (ProjectLabels);
- *   - quick add, adding to the project;
+ *   - its slab: the heading, the project's name, with its open count
+ *     under it ("8 open tasks"), the sum of its sections' counts, which
+ *     together hold every open task of the project, and its ⋮, to rename
+ *     or delete it (ProjectHeading); its labels, and "New label…"
+ *     (ProjectLabels); and quick add, adding to the project;
  *   - the Overview's sections scoped to the project, laid out as the
  *     Overview lays them out (useLaidOutSections: Beyond the last group of
  *     Coming up, closed until opened), and Later, as the server sends them
@@ -118,8 +116,32 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
     // yet, so the heading is its line's skeleton, in its place.
     return (
       <>
-        <HeadingBar />
-        <QuickAddSlot layout={layout} selectedId={selectedId} screen={quickAdd} listKey={listKey} />
+        <ProjectHeading
+          pending
+          name="Project"
+          project={undefined}
+          layout={layout}
+          count={null}
+          openTasks={null}
+          aside={
+            layout === "desktop" ? (
+              <QuickAddSlot
+                layout={layout}
+                selectedId={selectedId}
+                screen={quickAdd}
+                listKey={listKey}
+                part="field"
+              />
+            ) : undefined
+          }
+        />
+        <QuickAddSlot
+          layout={layout}
+          selectedId={selectedId}
+          screen={quickAdd}
+          listKey={listKey}
+          part="strip"
+        />
         <SectionsLoading layout={layout} />
       </>
     );
@@ -190,26 +212,43 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   const project = projects.data?.find((p) => p.id === projectId) ?? home.data?.project;
   return (
     <>
-      <div className="flex flex-col gap-3">
-        {/* A failed first read with no name to show: the heading is the kind of screen. */}
-        <ProjectHeading
-          name={name ?? "Project"}
-          project={project}
-          layout={layout}
-          count={openTasks === null ? null : openWords(openTasks)}
-          openTasks={openTasks}
-        />
-        {name !== null ? (
-          <ProjectLabels
-            selected={label}
-            onSelect={setLabel}
-            projectId={projectId}
-            projectName={name}
-            layout={layout}
-          />
-        ) : null}
-      </div>
-      <QuickAddSlot layout={layout} selectedId={selectedId} screen={quickAdd} listKey={listKey} />
+      {/* A failed first read with no name to show: the heading is the kind of screen. */}
+      <ProjectHeading
+        name={name ?? "Project"}
+        project={project}
+        layout={layout}
+        count={openTasks === null ? null : openWords(openTasks)}
+        openTasks={openTasks}
+        below={
+          name !== null ? (
+            <ProjectLabels
+              selected={label}
+              onSelect={setLabel}
+              projectId={projectId}
+              projectName={name}
+              layout={layout}
+            />
+          ) : undefined
+        }
+        aside={
+          layout === "desktop" ? (
+            <QuickAddSlot
+              layout={layout}
+              selectedId={selectedId}
+              screen={quickAdd}
+              listKey={listKey}
+              part="field"
+            />
+          ) : undefined
+        }
+      />
+      <QuickAddSlot
+        layout={layout}
+        selectedId={selectedId}
+        screen={quickAdd}
+        listKey={listKey}
+        part="strip"
+      />
       {content}
     </>
   );

@@ -55,17 +55,18 @@ describe("Upcoming", () => {
     const { user } = show();
     const h1 = await screen.findByRole("heading", { level: 1, name: "Upcoming" });
     await waitFor(() => expect(document.title).toBe("Upcoming · Gray"));
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("3")).toHaveAttribute("aria-hidden", "true");
-    expect(within(count).getByText("3 tasks")).toBeInTheDocument();
+    // The count in the slab's line under the heading, shown and said.
+    const count = h1.closest("[data-slab]")!.querySelector<HTMLElement>("[data-slab-line]")!;
+    const [shown, said] = within(count).getAllByText("3 tasks");
+    expect(shown).toHaveAttribute("aria-hidden", "true");
+    expect(said).toHaveClass("sr-only");
     const query = await screen.findByRole("button", {
       name: `Show the query for Upcoming: ${CLAUSE}`,
     });
-    // Kept with the count, after it, in the count's own size (the page's).
-    expect(count).toContainElement(query);
-    expect(count.lastElementChild).toBe(query);
+    // Kept with the count, after it, in the count's own size.
+    expect(shown.parentElement!.nextElementSibling).toBe(query);
     expect(query).not.toHaveClass("text-small");
-    expect(query.querySelector("svg")).toHaveClass("size-[1em]");
+    expect(query.querySelector("svg")).toHaveClass("size-[0.95em]");
     // No line of SQL on the page.
     expect(screen.queryByText(CLAUSE)).toBeNull();
     await user.click(query);
@@ -132,11 +133,10 @@ describe("Upcoming", () => {
     );
     show();
     const h1 = await screen.findByRole("heading", { level: 1, name: "Upcoming" });
-    // The heading is there at once; its count comes beside it with the Overview's data.
-    await waitFor(() => expect(h1.nextElementSibling).not.toBeNull());
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("1,200")).toHaveAttribute("aria-hidden", "true");
-    expect(within(count).getByText(upcomingCountWords(1200))).toBeInTheDocument();
+    // The heading is there at once; its count comes under it with the Overview's data.
+    const line = () => h1.closest("[data-slab]")!.querySelector<HTMLElement>("[data-slab-line]");
+    await waitFor(() => expect(line()).not.toBeNull());
+    expect(within(line()!).getAllByText(upcomingCountWords(1200))).toHaveLength(2);
     expect(upcomingCountWords(1200)).toBe("1,200 tasks");
   });
 

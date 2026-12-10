@@ -74,7 +74,7 @@ describe("the built files", () => {
     expect(files.some((f) => /^assets\/.+\.js$/.test(f))).toBe(true);
     expect(files.some((f) => /^assets\/.+\.css$/.test(f))).toBe(true);
     expect(files).toContain("theme.js");
-    expect(files.some((f) => /^assets\/inter-latin-.+\.woff2$/.test(f))).toBe(true);
+    expect(files.some((f) => /^assets\/schibsted-grotesk-latin-.+\.woff2$/.test(f))).toBe(true);
     expect(files.some((f) => /^assets\/jetbrains-mono-latin-.+\.woff2$/.test(f))).toBe(true);
   });
 

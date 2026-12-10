@@ -1,18 +1,40 @@
 import { cn } from "@/ui/cn";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
-/** The badge's box and type, the same wherever a priority is drawn. */
-const badge = "rounded-sm px-[5px] text-badge leading-4 font-semibold";
+/**
+ * A priority's pill, the same wherever one is drawn: P1 in the inverse
+ * colours, P2 on mid, P3 on the chip, each heavy and each saying its
+ * words ("P1"), since the three differ only in lightness and the colours
+ * only repeat what the words say.
+ */
+export function priorityPill(priority: 1 | 2 | 3): string {
+  return cn(
+    // A line box of its own height, not a flex box: its words then sit on
+    // the baseline of the line it is in, as a label's do, centred in it.
+    "inline-block h-[22px] min-w-[30px] shrink-0 rounded-full px-1.5 text-center",
+    "text-badge leading-[22px] font-extrabold",
+    priority === 1
+      ? "bg-inverse text-on-inverse"
+      : priority === 2
+        ? "bg-mid text-fg"
+        : "bg-chip text-fg",
+  );
+}
+
+/** Whether priority is one of the three a pill is drawn for; 4, the default, has none. */
+function drawn(priority: number): priority is 1 | 2 | 3 {
+  return priority === 1 || priority === 2 || priority === 3;
+}
 
 /**
- * A task's priority: P1 to P3 in a bordered badge, read as "Priority 1";
- * nothing for 4, the default. Priority never rests on colour.
+ * A task's priority in a row: P1 to P3 in its pill, read as "Priority 1";
+ * nothing for 4, the default.
  */
 export function PriorityBadge({ priority }: { priority: number }) {
-  if (priority !== 1 && priority !== 2 && priority !== 3) return null;
+  if (!drawn(priority)) return null;
   return (
     <span className="inline-flex shrink-0">
-      <span aria-hidden="true" className={cn(badge, "border border-muted text-fg")}>
+      <span aria-hidden="true" className={priorityPill(priority)}>
         P{priority}
       </span>
       <VisuallyHidden>Priority {priority}</VisuallyHidden>
@@ -21,23 +43,11 @@ export function PriorityBadge({ priority }: { priority: number }) {
 }
 
 /**
- * A priority as the task panel's value and its picker show it: P1 in the
- * inverse colours, P2 and P3 on the chip's ground, each said by its words
- * ("P1"), so that the colours only repeat them. Nothing for 4, the
- * default, which the panel says as "None". Its text is the badge's
- * baseline, so it sits on the line of the words beside it.
+ * A priority as the task panel's value and its picker show it: the row's
+ * pill, its words read as they are ("P1"). Nothing for 4, the default,
+ * which the panel says as "None".
  */
 export function PriorityMark({ priority }: { priority: number }) {
-  if (priority !== 1 && priority !== 2 && priority !== 3) return null;
-  return (
-    <span
-      className={cn(
-        "inline-block shrink-0 py-px",
-        badge,
-        priority === 1 ? "bg-inverse text-on-inverse" : "bg-chip text-fg",
-      )}
-    >
-      P{priority}
-    </span>
-  );
+  if (!drawn(priority)) return null;
+  return <span className={priorityPill(priority)}>P{priority}</span>;
 }

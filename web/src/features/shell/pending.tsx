@@ -1,10 +1,11 @@
-import { Plus, ChevronDown } from "lucide-react";
+import { ChevronDown, CornerDownLeft, Plus } from "lucide-react";
 import { useLocation } from "react-router";
 
 import { HOME_NAME } from "@/features/home/home-screen";
 import { currentScreen } from "@/features/rail/rail-model";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
 import type { Layout } from "@/lib/use-layout";
+import { Slab } from "@/features/shell/slab";
 import { cn } from "@/ui/cn";
 import { fieldFrame } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
@@ -22,27 +23,33 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
  * Quick add's inline frame (quick-add.tsx) while /me has not answered:
- * its border, its +, a bar where the field's words go, More's box and the
- * n key, at the field's own height. Nothing in it can be focused.
+ * its border, its +, a bar where the field's words go, the n key, More's
+ * box and Add's, at the field's own height. Nothing in it can be focused.
  */
 export function QuickAddFrame() {
   return (
     <div
       aria-hidden="true"
       data-quick-add-frame=""
-      className={cn(fieldFrame, "rounded-lg bg-raised")}
+      className={cn(fieldFrame, "rounded-2xl bg-raised")}
     >
-      <div className="flex items-center gap-2.5 px-3 py-[11px]">
+      <div className="flex items-center gap-2.5 py-[11px] pr-2 pl-4">
         <Plus size={16} className="shrink-0 text-muted" />
         <span className="min-w-0 flex-1">
           <TextBar textClass="text-[15px]" width="w-40" />
         </span>
-        {/* More's own box and words, drawn as a bar, so that it is More's size. */}
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-chip px-2 py-1 text-meta text-transparent motion-safe:animate-skeleton">
-          More
-          <ChevronDown size={14} />
+        <span className="flex shrink-0 items-center gap-2">
+          <Kbd>n</Kbd>
+          {/* More's and Add's own boxes and words, drawn as bars, so that they are their size. */}
+          <span className="inline-flex items-center gap-1 rounded-full bg-chip px-2.5 py-1 text-meta text-transparent motion-safe:animate-skeleton">
+            More
+            <ChevronDown size={14} />
+          </span>
+          <span className="-my-1 inline-flex min-h-8 items-center gap-1.5 rounded-full border border-transparent bg-chip px-4 py-1 font-bold text-transparent motion-safe:animate-skeleton">
+            Add
+            <CornerDownLeft size={14} />
+          </span>
         </span>
-        <Kbd>n</Kbd>
       </div>
     </div>
   );
@@ -75,7 +82,7 @@ export function PhoneAddSkeleton() {
       aria-hidden="true"
       className={cn(
         "fixed right-[18px] bottom-[calc(26px+env(safe-area-inset-bottom))] z-30",
-        "block size-14 rounded-full bg-chip motion-safe:animate-skeleton",
+        "block h-14 w-[106px] rounded-full bg-chip motion-safe:animate-skeleton",
       )}
     />
   );
@@ -118,14 +125,25 @@ export function PendingScreen({ layout }: { layout: Layout }) {
     case "project": {
       const title =
         screen.kind === "today" ? "Today" : screen.kind === "upcoming" ? "Upcoming" : null;
+      const dated = screen.kind === "overview" || screen.kind === "today";
       return (
         <>
-          {screen.kind === "overview" ? (
-            <h1 className="sr-only">{HOME_NAME}</h1>
-          ) : (
-            <Heading title={title} kind="Project" />
-          )}
-          {desktop ? <QuickAddFrame /> : null}
+          <Slab
+            layout={layout}
+            date={dated ? "pending" : undefined}
+            aside={desktop ? <QuickAddFrame /> : undefined}
+          >
+            {screen.kind === "overview" ? (
+              <>
+                <h1 className="sr-only">{HOME_NAME}</h1>
+                <span aria-hidden="true">
+                  <TextBar textClass={screenHeadingClass} width="w-40" />
+                </span>
+              </>
+            ) : (
+              <Heading title={title} kind="Project" />
+            )}
+          </Slab>
           <SkeletonSections layout={layout} />
         </>
       );
@@ -135,10 +153,14 @@ export function PendingScreen({ layout }: { layout: Layout }) {
     case "manage":
       return (
         <>
-          <Heading
-            title={screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null}
-            kind="Saved filter"
-          />
+          <Slab layout={layout}>
+            <Heading
+              title={
+                screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null
+              }
+              kind="Saved filter"
+            />
+          </Slab>
           <Skeleton label={screen.kind === "manage" ? "Loading…" : "Loading your tasks…"}>
             <SkeletonRows layout={layout} count={6} />
           </Skeleton>

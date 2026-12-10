@@ -14,5 +14,5 @@ it.each([
   ["phone", "text-[13px]"],
 ] as const)("is sized for %s", (size, cls) => {
   render(<LabelChip name="home" size={size} />);
-  expect(screen.getByText("home")).toHaveClass(cls, "bg-chip");
+  expect(screen.getByText("home").parentElement).toHaveClass(cls, "bg-chip");
 });
