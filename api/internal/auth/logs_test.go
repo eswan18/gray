@@ -56,7 +56,7 @@ func captureLogs(t *testing.T) *syncBuffer {
 // most about one log line a second per message, never one a request.
 func TestRefusedRequestsDoNotFloodTheLog(t *testing.T) {
 	buf := captureLogs(t)
-	e := newEnv(t, withAllowed(idptest.NewSub()))
+	e := newEnv(t, withOwners(idptest.NewSub()))
 
 	// Spend the exchange share first, as a flood would: these calls reach
 	// identity, are bounded by the budget, and may each be logged.

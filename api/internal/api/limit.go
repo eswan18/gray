@@ -79,3 +79,15 @@ func callerKey(r *http.Request) (string, bool) {
 	}
 	return c.UserID.String(), true
 }
+
+// applicantKey is the request's applicant, which auth.ApplicantGate has
+// made sure of, as the body buffer and the request limiter count it: by
+// identity account, which may have no Gray user, kept apart from the Gray
+// user ids callerKey gives.
+func applicantKey(r *http.Request) (string, bool) {
+	a, ok := auth.ApplicantFrom(r.Context())
+	if !ok {
+		return "", false
+	}
+	return "account:" + a.Sub.String(), true
+}

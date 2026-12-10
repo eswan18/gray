@@ -41,6 +41,10 @@ var wantRoutes = []row{
 	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
 	{"GET", "/api/internal/projects/{id}/home", api.User, "gray:read", "ProjectHome"},
 	{"POST", "/api/internal/errors", api.User, "gray:write", "report: an error the web app met"},
+	{"GET", "/api/internal/access/mine", api.Applicant, "", "auth: OwnStanding"},
+	{"POST", "/api/internal/access/mine", api.Applicant, "", "auth: RequestAccess"},
+	{"GET", "/api/internal/access", api.Owner, "", "auth: ListAccess"},
+	{"POST", "/api/internal/access/{id}/decision", api.Owner, "", "auth: DecideAccess"},
 	{"GET", "/api/v1/projects", api.User, "gray:read", "ListProjects"},
 	{"POST", "/api/v1/projects", api.User, "gray:write", "CreateProject"},
 	{"GET", "/api/v1/projects/{id}", api.User, "gray:read", "GetProject"},
@@ -117,6 +121,11 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 		case api.SessionRenewal:
 			assert.Equal(t, "POST /api/internal/session/renew", r.Method+" "+r.Path)
 			assert.Empty(t, r.Scope)
+		case api.Applicant, api.Owner:
+			// Browser sessions only: no bearer token passes, so no scope
+			// is needed.
+			assert.True(t, strings.HasPrefix(r.Path, "/api/internal/access"), r.Path)
+			assert.Empty(t, r.Scope)
 		case api.MCP:
 			// Its tools check their own scopes, where they run.
 			assert.Equal(t, "POST /mcp", r.Method+" "+r.Path)
@@ -126,14 +135,19 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 	assert.Equal(t, publicRoutes, public)
 
 	// The web app's own routes, under /api/internal, only read: its writes
-	// go through the public API. The one exception is its report of an
-	// error it met, the web app's alone.
+	// go through the public API. The exceptions are the web app's alone:
+	// its report of an error it met, and access, which no other client
+	// asks for or decides.
+	writes := []string{"POST /api/internal/errors", "POST /api/internal/access/mine",
+		"POST /api/internal/access/{id}/decision"}
 	for _, r := range api.Routes() {
 		if strings.HasPrefix(r.Path, "/api/internal/") && r.Access != api.SessionRenewal {
-			if r.Method+" "+r.Path != "POST /api/internal/errors" {
+			if !slices.Contains(writes, r.Method+" "+r.Path) {
 				assert.Equal(t, http.MethodGet, r.Method, r.Path)
 			}
-			assert.Equal(t, api.User, r.Access, r.Path)
+			if !strings.HasPrefix(r.Path, "/api/internal/access") {
+				assert.Equal(t, api.User, r.Access, r.Path)
+			}
 		}
 	}
 
@@ -160,6 +174,11 @@ func concrete(pattern string) string {
 //     site's, or not JSON);
 //   - a User route refuses a bearer token without its scope: gray:read
 //     alone on every write, gray:write alone on every read;
+//   - an Applicant route answers 401 to a request with no session, and to
+//     any bearer token, good or bad; a write refuses a cross-site request;
+//   - an Owner route answers 401 to a request with no credentials, 403 to
+//     any bearer token and to a session that is not an owner's; a write
+//     refuses a cross-site request;
 //   - the public routes need nothing, and the sign-in routes ignore every
 //     credential (they are outside sign-in), and sign-out needs no caller
 //     but is behind the cross-site check.
@@ -207,6 +226,29 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 						requireError(t, http.StatusForbidden, "UNAUTHORIZED", "This token does not grant gray:read")
 					// HEAD is a read too.
 					writer.do(http.MethodHead, path, nil).requireError(t, http.StatusForbidden, "UNAUTHORIZED")
+				}
+
+			case api.Applicant, api.Owner:
+				e.anon().do(route.Method, path, nil).
+					requireError(t, http.StatusUnauthorized, "UNAUTHORIZED", "Sign-in required")
+				junk.do(route.Method, path, `{}`).requireError(t, http.StatusUnauthorized, "UNAUTHORIZED")
+				for _, c := range []*client{reader, writer} {
+					if route.Access == api.Applicant {
+						c.do(route.Method, path, `{}`).requireError(t, http.StatusUnauthorized, "UNAUTHORIZED")
+					} else {
+						// A bearer token of the right scope is still no owner's.
+						c.do(route.Method, path, `{}`).requireError(t, http.StatusForbidden, "UNAUTHORIZED")
+					}
+				}
+				if route.Access == api.Owner {
+					// No owners: nobody is one.
+					browser.do(route.Method, path, map[string]any{"decision": "approve"}).
+						requireError(t, http.StatusForbidden, "UNAUTHORIZED")
+				}
+				if route.Method != http.MethodGet {
+					req := browser.newRequest(route.Method, path, `{}`)
+					req.Header.Del("Origin")
+					e.serve(req).requireError(t, http.StatusForbidden, "UNAUTHORIZED", "Cross-site request refused")
 				}
 
 			case api.Public:

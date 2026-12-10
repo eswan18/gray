@@ -11,6 +11,7 @@ package webwire
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -112,11 +113,60 @@ type ErrorReport struct {
 	Reference string `json:"reference"`
 }
 
+// OwnAccess is GET and POST /api/internal/access/mine: the signed-in
+// browser account's own access, whether or not it may use Gray.
+type OwnAccess struct {
+	// Standing is "granted" for an account that may use Gray; "pending"
+	// for one that has asked and is waiting; "declined" for one whose
+	// request was declined or whose access was revoked, which may not ask
+	// again; and "none" for one that has not asked.
+	Standing string `json:"standing"`
+}
+
+// AccessRequestCreate is POST /api/internal/access/mine: a request for
+// access. Asking again changes nothing.
+type AccessRequestCreate struct {
+	// Note is what the account writes to the owners, at most 500
+	// characters once trimmed; absent, or blank, for none.
+	Note *string `json:"note,omitzero"`
+}
+
+// AccountAccess is one account's access, on the owners' page: GET
+// /api/internal/access lists them, the newest request first.
+type AccountAccess struct {
+	ID uuid.UUID `json:"id"`
+	// Sub is the account's identity user id.
+	Sub string `json:"sub"`
+	// Username is the identity username its verified token carried when it
+	// asked; null when it had none the server stores.
+	Username *string `json:"username"`
+	// Note is what it wrote, or null.
+	Note *string `json:"note"`
+	// Standing is "pending", "granted", "declined" or "revoked".
+	Standing string `json:"standing"`
+	// GrantReason is why a granted account was: "invited", an owner's
+	// approval. Null unless granted.
+	GrantReason *string `json:"grant_reason"`
+	// RequestedAt is when it asked; DecidedAt when an owner last decided,
+	// null while pending.
+	RequestedAt time.Time  `json:"requested_at"`
+	DecidedAt   *time.Time `json:"decided_at"`
+}
+
+// AccessDecision is POST /api/internal/access/{id}/decision: an owner's
+// decision on one account. Decision is "approve" (a pending, declined or
+// revoked account), "decline" (a pending one) or "revoke" (a granted one).
+// The answer is the account's AccountAccess.
+type AccessDecision struct {
+	Decision string `json:"decision"`
+}
+
 // Types returns one zero value of every struct type of this package, in
 // order of name, as wire.Types does: what cmd/gentypes writes beside wire's.
 // A test fails when an exported struct of this package is missing.
 func Types() []any {
-	return []any{ErrorReport{}, Home{}, HomeDay{}, HomeSection{}, OpenCount{}, ProjectHome{}}
+	return []any{AccessDecision{}, AccessRequestCreate{}, AccountAccess{}, ErrorReport{}, Home{}, HomeDay{},
+		HomeSection{}, OpenCount{}, OwnAccess{}, ProjectHome{}}
 }
 
 // MarshalJSON encodes h with a nil Sections or OpenCounts as [], since no

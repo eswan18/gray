@@ -28,6 +28,28 @@ export type ErrorCode =
   | "UNKNOWN_ERROR"
   | "VALIDATION_ERROR";
 
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface AccessDecision {
+  decision: string;
+}
+
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface AccessRequestCreate {
+  note?: string | null;
+}
+
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface AccountAccess {
+  id: UUID;
+  sub: string;
+  username: string | null;
+  note: string | null;
+  standing: string;
+  grant_reason: string | null;
+  requested_at: DateTime;
+  decided_at: DateTime | null;
+}
+
 export interface Comment {
   id: UUID;
   task_id: UUID;
@@ -164,6 +186,11 @@ export interface MoveResult {
 export interface OpenCount {
   project_id: UUID;
   count: number;
+}
+
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface OwnAccess {
+  standing: string;
 }
 
 export interface Project {
@@ -318,6 +345,7 @@ export interface User {
   new_task_repeat_mode: string;
   new_task_overdue_mode: string;
   today: DateString;
+  owner: boolean;
 }
 
 export interface UserPatch {

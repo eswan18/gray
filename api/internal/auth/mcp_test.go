@@ -219,18 +219,23 @@ func TestMCPGateUnreachableKeysAre503WithRetryAfter(t *testing.T) {
 	assert.Empty(t, res.rec.Header().Values("WWW-Authenticate"))
 }
 
-// A sub off the allowlist is 403 with no challenge, since signing in again
-// would not help, before any lookup: it never gets a user row.
-func TestMCPGateAppliesTheAllowlist(t *testing.T) {
-	e := newEnv(t, withAllowed(idptest.NewSub()))
+// The gate cannot know of an approved account without the database, so
+// it leaves access to the tool call's lookup: an account without access
+// passes the gate, with no database work, and MCPUser refuses it 403, with
+// no user row.
+func TestMCPGateLeavesAccessToTheToolCall(t *testing.T) {
+	e := newEnv(t, withOwners(idptest.NewSub()))
 	sub := idptest.NewSub()
+	before := e.pool.Transactions()
 	res := e.serveMCP(mcpRequest("Bearer " + e.idp.MCPToken(testMCPResource, sub, "gray:read gray:write")))
-	assert.Nil(t, res.claims)
-	assert.Equal(t, http.StatusForbidden, res.rec.Code)
-	env := decodeEnvelope(t, res.rec)
-	assert.Equal(t, httpx.CodeUnauthorized, env.Error.Code)
-	assert.Equal(t, "This account has not been invited to Gray yet", env.Error.Message)
-	assert.Empty(t, res.rec.Header().Values("WWW-Authenticate"))
+	require.NotNil(t, res.claims)
+	assert.Equal(t, before, e.pool.Transactions(), "the gate touched the database")
+	_, err := e.auth.MCPUser(context.WithValue(context.Background(), mcpClaimsKey{}, *res.claims))
+	var he *httpx.Error
+	require.ErrorAs(t, err, &he)
+	assert.Equal(t, http.StatusForbidden, he.Status)
+	assert.Equal(t, httpx.CodeUnauthorized, he.Code)
+	assert.Equal(t, "This account has not been invited to Gray yet", he.Message)
 	_, found := e.userRow(sub)
 	assert.False(t, found)
 }
@@ -422,7 +427,7 @@ func TestMCPUserErrors(t *testing.T) {
 	require.ErrorAs(t, err, &he)
 	assert.Equal(t, httpx.CodeDatabase, he.Code)
 
-	off := newEnvNoDB(t, withAllowed(idptest.NewSub()))
+	off := newEnv(t, withOwners(idptest.NewSub()))
 	_, err = off.auth.MCPUser(context.WithValue(context.Background(), mcpClaimsKey{},
 		MCPClaims{Sub: uuid.MustParse(idptest.NewSub())}))
 	require.ErrorAs(t, err, &he)
@@ -433,10 +438,10 @@ func TestMCPUserErrors(t *testing.T) {
 // none holds the token.
 func TestMCPRefusalsDoNotFloodTheLog(t *testing.T) {
 	buf := captureLogs(t)
-	e := newEnvNoDB(t, withAllowed(idptest.NewSub()))
+	e := newEnvNoDB(t, withOwners(idptest.NewSub()))
 	expired := e.idp.Token(idptest.TokenOptions{Aud: []string{testMCPResource}, Scope: "gray:read",
 		Exp: e.clock.Now().Add(-time.Minute)})
-	offList := e.idp.MCPToken(testMCPResource, idptest.NewSub(), "gray:read")
+	offList := e.idp.MCPToken(testMCPResource, idptest.NewSub(), "openid")
 	for i := range 300 {
 		header := []string{"Bearer " + expired, "Bearer not-a-token", "Bearer " + offList, "Basic x", ""}[i%5]
 		res := e.serveMCP(mcpRequest(header))

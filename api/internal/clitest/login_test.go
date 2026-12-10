@@ -177,7 +177,7 @@ func TestWhoamiJSONIsTheServersBytes(t *testing.T) {
 
 func TestNotInvitedThroughTheServer(t *testing.T) {
 	invited, uninvited := idptest.NewSub(), idptest.NewSub()
-	h := New(t, AllowOnly(invited))
+	h := New(t, Owners(invited))
 	h.IDP.SignInAs(uninvited, "outsider")
 	r := h.RunEnv(func(e *cli.Env) { e.StdinTerminal, e.StderrTerminal = true, true }, "login")
 	assert.Equal(t, cli.ExitFailure, r.Code)

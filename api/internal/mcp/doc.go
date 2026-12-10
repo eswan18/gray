@@ -5,9 +5,10 @@
 // A request reaches Handler through internal/api's chain for the route:
 // the body cap, the security headers, the request id and the request log,
 // as every route; then no-store, the deadline, the content-type check
-// (httpx.JSONOnly), OriginRule, auth.MCPGate, which checks the token, the
-// allowlist and the scopes with no database work, and the body read into
-// memory. Handler then refuses a batch and answers the step-up challenge,
+// (httpx.JSONOnly), OriginRule, auth.MCPGate, which checks the token and
+// the scopes with no database work, and the body read into memory; whether
+// the account may use Gray, which may need the database, is decided at a
+// tool call (auth.MCPUser). Handler then refuses a batch and answers the step-up challenge,
 // and hands the request to the SDK, stateless, with a server built for its
 // caller. initialize, tools/list, ping and notifications are answered with
 // no database work and take no request slot. A tool call checks its scope

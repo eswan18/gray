@@ -67,17 +67,17 @@ type testEnv struct {
 
 type envOption func(*config.Config)
 
-func withAllowed(ids ...string) envOption {
+func withOwners(ids ...string) envOption {
 	return func(c *config.Config) {
-		c.AllowedUserIDs = nil
+		c.OwnerUserIDs = nil
 		for _, id := range ids {
-			c.AllowedUserIDs = append(c.AllowedUserIDs, uuid.MustParse(id))
+			c.OwnerUserIDs = append(c.OwnerUserIDs, uuid.MustParse(id))
 		}
 	}
 }
 
 func baseConfig(idp *idptest.IDP, opts []envOption) config.Config {
-	cfg := config.Config{AppBaseURL: testAppBase, MCPResourceURL: testMCPResource, AllowedUserIDs: []uuid.UUID{}}
+	cfg := config.Config{AppBaseURL: testAppBase, MCPResourceURL: testMCPResource, OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	for _, o := range opts {
 		o(&cfg)

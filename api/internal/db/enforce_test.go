@@ -126,12 +126,14 @@ func TestOpenCancelsStatementsWhenTheContextEnds(t *testing.T) {
 
 // TestFirstStatement pins the statement that starts every transaction, and
 // that begin sends it first, before fn runs: it sets the current user,
-// resets the role, bounds every statement and every lock wait, and turns
+// the current account and whether it is an owner's, resets the role, bounds every statement and every lock wait, and turns
 // JIT and sequential scans off, each for the transaction only
 // (set_config's third argument true; never a session setting, which would
 // outlive the transaction on a pooled connection).
 func TestFirstStatement(t *testing.T) {
-	assert.Equal(t, "SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), "+
+	assert.Equal(t, "SELECT set_config('app.current_user_id', $1, true), "+
+		"set_config('app.current_account', $2, true), set_config('app.account_owner', $3, true), "+
+		"set_config('role', 'none', true), "+
 		"set_config('statement_timeout', '9s', true), set_config('lock_timeout', '5s', true), "+
 		"set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)", firstStatement)
 
@@ -162,8 +164,13 @@ func TestFirstStatement(t *testing.T) {
 		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "tx" {
 			var args []string
 			for _, a := range ce.Args {
-				if id, ok := a.(*ast.Ident); ok {
-					args = append(args, id.Name)
+				switch a := a.(type) {
+				case *ast.Ident:
+					args = append(args, a.Name)
+				case *ast.SelectorExpr:
+					if x, ok := a.X.(*ast.Ident); ok {
+						args = append(args, x.Name+"."+a.Sel.Name)
+					}
 				}
 			}
 			calls = append(calls, sel.Sel.Name+"("+strings.Join(args, ", ")+")")
@@ -171,12 +178,13 @@ func TestFirstStatement(t *testing.T) {
 		return true
 	})
 	require.NotEmpty(t, calls)
-	assert.Equal(t, "Exec(ctx, firstStatement, currentUser)", calls[0], "begin's first statement")
+	assert.Equal(t, "Exec(ctx, firstStatement, as.user, as.account, as.owner)", calls[0], "begin's first statement")
 }
 
-// The type system keeps every query inside WithUser or WithNobody outside
-// this package: Pool's only field is unexported, and its only methods are
-// these five, of which Stats returns only counts. Adding a method or an
+// The type system keeps every query inside WithUser, WithNobody,
+// WithAccount or WithOwner outside this package: Pool's only field is
+// unexported, and its only methods are these, of which Stats and
+// Transactions return only counts. Adding a method or an
 // exported field fails here.
 func TestPoolExposesNoWayToQuery(t *testing.T) {
 	typ := reflect.TypeFor[*Pool]()
@@ -184,7 +192,8 @@ func TestPoolExposesNoWayToQuery(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	assert.Equal(t, []string{"Close", "Ping", "Stats", "Transactions", "WithNobody", "WithUser"}, methods)
+	assert.Equal(t, []string{"Close", "Ping", "Stats", "Transactions", "WithAccount", "WithNobody", "WithOwner", "WithUser"},
+		methods)
 
 	st := typ.Elem()
 	for i := range st.NumField() {
@@ -193,8 +202,8 @@ func TestPoolExposesNoWayToQuery(t *testing.T) {
 }
 
 // Inside this package, the only use of the pgx pool that can start work on
-// it, other than Ping and Close, is the BeginTx in begin, which WithUser and
-// WithNobody share; Stats only reads its counts. Every x.pool in the
+// it, other than Ping and Close, is the BeginTx in begin, which WithUser,
+// WithNobody, WithAccount and WithOwner share; Stats only reads its counts. Every x.pool in the
 // package's code must be the receiver of one of those four calls, in that
 // function, so the field cannot be aliased or passed on either.
 func TestOnlyBeginTouchesThePool(t *testing.T) {
@@ -250,9 +259,9 @@ func allowedList(m map[string]string) string {
 }
 
 // Outside package db, no non-test code in the module may reach the
-// database except through WithUser and WithNobody. This is a syntactic scan
-// of every non-test .go file under api/, except internal/db and
-// internal/testdb (test support). It fails on:
+// database except through WithUser, WithNobody, WithAccount and WithOwner.
+// This is a syntactic scan of every non-test .go file under api/, except
+// internal/db and internal/testdb (test support). It fails on:
 //
 //   - importing github.com/jackc/pgx/v5/pgxpool, database/sql or
 //     github.com/jackc/pgx/v5/stdlib (internal/migrate may import the last

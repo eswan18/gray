@@ -121,6 +121,7 @@ func TestGoldenTypes(t *testing.T) {
   new_task_repeat_mode: string;
   new_task_overdue_mode: string;
   today: DateString;
+  owner: boolean;
 }
 `, renderType(t, wire.User{}))
 

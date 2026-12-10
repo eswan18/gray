@@ -60,10 +60,12 @@ func TestNothingButAToolCallTouchesTheDatabase(t *testing.T) {
 
 // The sign-in paths, end to end: the metadata document; a token for /api is
 // no good on /mcp and an MCP token none on /api/v1; a session cookie on
-// /mcp is not read; a sub off the allowlist is 403 with no challenge.
+// /mcp is not read; an account without access lists the tools, which
+// touches no database, and every tool it calls fails, with no Gray user
+// made.
 func TestTheSignInPaths(t *testing.T) {
 	sub := idptest.NewSub()
-	h := New(t, AllowOnly(sub))
+	h := New(t, Owners(sub))
 	meta, err := http.Get(h.URL + "/.well-known/oauth-protected-resource/mcp")
 	require.NoError(t, err)
 	var doc map[string]any
@@ -98,15 +100,17 @@ func TestTheSignInPaths(t *testing.T) {
 	require.NoError(t, cookieRes.Body.Close())
 	assert.Equal(t, http.StatusUnauthorized, cookieRes.StatusCode, "a session cookie is not read on /mcp")
 
-	offList := h.NewPerson("gray:read")
-	res, body = h.Post(list, "Authorization", "Bearer "+offList.Token)
-	assert.Equal(t, http.StatusForbidden, res.StatusCode)
-	assert.JSONEq(t, `{"error":{"code":"UNAUTHORIZED","message":"This account has not been invited to Gray yet"}}`, body)
-	assert.Empty(t, res.Header.Values("WWW-Authenticate"))
-	_, made := offList.UserID()
+	stranger := h.NewPerson("gray:read")
+	res, body = h.Post(list, "Authorization", "Bearer "+stranger.Token)
+	assert.Equal(t, http.StatusOK, res.StatusCode, body)
+	session := stranger.Connect(Modern)
+	for _, tool := range []string{"get_overview", "list_projects"} {
+		assert.Contains(t, Fails(t, Call(t, session, tool, nil)), "This account has not been invited to Gray yet", tool)
+	}
+	_, made := stranger.UserID()
 	assert.False(t, made)
 
-	// The one invited may.
+	// An owner may.
 	invited := &Person{h: h, Sub: sub, Token: mcpToken}
 	Out[map[string]any](t, Call(t, invited.Connect(Modern), "list_projects", nil))
 }

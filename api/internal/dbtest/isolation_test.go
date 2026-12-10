@@ -326,7 +326,7 @@ func TestUpdatePoliciesCheckNewRowsLikeOld(t *testing.T) {
 		assert.NotEmpty(t, p.Using, "%s: UPDATE policy has no USING", p.Table)
 		assert.Equal(t, p.Using, p.Check, "%s: WITH CHECK differs from USING", p.Table)
 	}
-	assert.Equal(t, []string{"comments", "filters", "labels", "projects", "task_labels", "tasks", "users"}, tables)
+	assert.Equal(t, []string{"account_access", "comments", "filters", "labels", "projects", "task_labels", "tasks", "users"}, tables)
 }
 
 func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {

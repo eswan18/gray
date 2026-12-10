@@ -60,9 +60,9 @@ func bearerToken(r *http.Request) (token string, presented, ok bool) {
 // serveBearer is Middleware for a request with an Authorization header.
 // Every failure is answered here, never downgraded to anonymous: 503 when
 // bearer tokens are not configured or identity's keys are unreachable, 401
-// for a missing or bad token, 403 for a caller off the allowlist or a token
-// without the scope the method needs, and 500 when the database cannot say
-// who the caller is (429 BUSY when it has no turn to ask). The request's
+// for a missing or bad token, 403 for a token without the scope the method
+// needs or a caller without access (mapUser), and 500 when the database
+// cannot say who the caller is (429 BUSY when it has no turn to ask). The request's
 // cookies are never read.
 func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
@@ -91,11 +91,6 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 		return
 	case err != nil:
 		a.refuseToken(w, r, challengeInvalidToken, err.Error())
-		return
-	}
-	if !a.allowed.allows(claims.sub) {
-		a.logs.log(ctx, slog.LevelInfo, "auth: refused a bearer caller not on the allowlist", "sub", claims.sub)
-		httpx.WriteError(w, r, notInvited())
 		return
 	}
 	need := scopeWrite

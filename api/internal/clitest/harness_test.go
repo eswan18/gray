@@ -114,12 +114,12 @@ type world struct {
 // Option changes the server's configuration before it starts.
 type Option func(*config.Config)
 
-// AllowOnly is ALLOWED_USER_IDS: only these identity user ids may use the
-// server.
-func AllowOnly(subs ...string) Option {
+// Owners is OWNER_USER_IDS: these identity user ids are the owners, and
+// any other may use the server only once an owner approves it.
+func Owners(subs ...string) Option {
 	return func(c *config.Config) {
 		for _, s := range subs {
-			c.AllowedUserIDs = append(c.AllowedUserIDs, uuid.MustParse(s))
+			c.OwnerUserIDs = append(c.OwnerUserIDs, uuid.MustParse(s))
 		}
 	}
 }
@@ -151,7 +151,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 	idp.AuthorizationResponseIss = true
 
 	cfg := config.Config{AppBaseURL: w.srv.URL, Env: "test", CLIClientID: cliClientID, LogLevel: "info",
-		DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
+		DatabaseMaxConns: config.DefaultDatabaseMaxConns, OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	for _, opt := range opts {
 		opt(&cfg)

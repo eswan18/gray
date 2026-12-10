@@ -14,8 +14,8 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 )
 
-// ownerUserID is the owner's identity user id (sub), the only account that
-// may sign in. It is not secret.
+// ownerUserID is the owner's identity user id (sub): always let in, and
+// the only one who decides others' access. It is not secret.
 const ownerUserID = "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
 
 // section8 is each environment's ConfigMap, but for CLI_CLIENT_ID, which
@@ -29,6 +29,7 @@ var section8 = map[string]map[string]string{
 		"IDP_AUDIENCE":       "https://app.graytasks.com",
 		"API_RESOURCE_URL":   "https://app.graytasks.com/api",
 		"MCP_RESOURCE_URL":   "https://app.graytasks.com/mcp",
+		"OWNER_USER_IDS":     ownerUserID,
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
 		"SENTRY_DSN_FILE":    sentryDSNFile,
@@ -41,6 +42,7 @@ var section8 = map[string]map[string]string{
 		"IDP_AUDIENCE":       "https://staging.graytasks.com",
 		"API_RESOURCE_URL":   "https://staging.graytasks.com/api",
 		"MCP_RESOURCE_URL":   "https://staging.graytasks.com/mcp",
+		"OWNER_USER_IDS":     ownerUserID,
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
 		"SENTRY_DSN_FILE":    sentryDSNFile,
@@ -201,8 +203,8 @@ func TestEachEnvironmentConfigLoads(t *testing.T) {
 		assert.Equal(t, vars["CLI_CLIENT_ID"], cfg.CLIClientID)
 		assert.NotEmpty(t, cfg.IDPClientID)
 		assert.NotEmpty(t, cfg.IDPClientSecret)
-		require.Len(t, cfg.AllowedUserIDs, 1)
-		assert.Equal(t, ownerUserID, cfg.AllowedUserIDs[0].String())
+		require.Len(t, cfg.OwnerUserIDs, 1)
+		assert.Equal(t, ownerUserID, cfg.OwnerUserIDs[0].String())
 		assert.False(t, cfg.SignInOpen())
 		assert.Equal(t, 12, cfg.DatabaseMaxConns)
 		assert.Equal(t, 3000, cfg.Port)

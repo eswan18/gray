@@ -911,7 +911,7 @@ func TestExpiredSessionKeepsTheDraft(t *testing.T) {
 // to /?error=not_invited, which says so, offers another account, and the
 // server made them no account.
 func TestSignInRefused(t *testing.T) {
-	h := New(t, AllowOnly(idptest.NewSub()))
+	h := New(t, Owners(idptest.NewSub()))
 	h.Go("/")
 	stranger := idptest.NewSub()
 	h.ClickToSignIn(Button("Sign in"), stranger, "stranger")

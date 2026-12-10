@@ -1,7 +1,8 @@
 // Package auth signs requests in: it validates identity's access tokens,
 // keeps the browser's session in cookies and refreshes it, gates bearer
-// requests from the command-line client, applies the allowlist, and maps
-// each signed-in person to a Gray user.
+// requests from the command-line client, decides who may use Gray (the
+// owners of OWNER_USER_IDS and the accounts approved in the database), and
+// maps each signed-in person to a Gray user.
 //
 // There is no session store: the browser's cookies hold identity's own
 // tokens, and every request validates its token in full. Three token
@@ -41,7 +42,7 @@ type Auth struct {
 	client *http.Client
 	keys   *keySet
 
-	allowed   allowlist
+	owners    owners
 	users     *userCache
 	budget    *tokenBudget
 	refresher *refresher
@@ -49,6 +50,9 @@ type Auth struct {
 	// The keys derived from the client secret, nil without one: the
 	// cookies' MAC keys, and the account tag's key.
 	refreshKey, signInKey, accountKey, tagKey []byte
+
+	// requests bounds the new requests for access (access.go).
+	requests *requestBudget
 
 	// logs limits the log lines a request can cause; see logLimiter.
 	logs *logLimiter
@@ -95,7 +99,8 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 		refreshTimeout:  refreshTimeout,
 		exchangeTimeout: exchangeTimeout,
 	}
-	a.allowed = newAllowlist(cfg.AllowedUserIDs)
+	a.owners = newOwners(cfg.OwnerUserIDs)
+	a.requests = newRequestBudget(a.now)
 	a.keys = newKeySet(endpoint(cfg.IDPBaseURL, jwksPath), client, a.now)
 	a.users = newUserCache(a.now)
 	a.logs = newLogLimiter(a.now)

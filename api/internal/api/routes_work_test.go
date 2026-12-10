@@ -224,6 +224,57 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			assert.True(t, expired[names.Account], "the account cookie is expired")
 		},
 
+		// Access, in a server with an owner, since this one has none.
+		"GET /api/internal/access/mine": func(t *testing.T) {
+			o, _ := newOwnedEnv(t)
+			asker := o.sessionClient()
+			assert.Equal(t, webwire.OwnAccess{Standing: "none"},
+				exactly[webwire.OwnAccess](t, asker.do(http.MethodGet, "/api/internal/access/mine", nil)))
+			asker.do(http.MethodPost, "/api/internal/access/mine", `{}`)
+			assert.Equal(t, webwire.OwnAccess{Standing: "pending"},
+				exactly[webwire.OwnAccess](t, asker.do(http.MethodGet, "/api/internal/access/mine", nil)))
+		},
+		"POST /api/internal/access/mine": func(t *testing.T) {
+			o, owner := newOwnedEnv(t)
+			asker := o.sessionClient()
+			assert.Equal(t, webwire.OwnAccess{Standing: "pending"}, exactly[webwire.OwnAccess](t,
+				asker.do(http.MethodPost, "/api/internal/access/mine", map[string]string{"note": "hello"})))
+			all := listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil))
+			require.Len(t, all, 1)
+			assert.Equal(t, asker.sub, all[0].Sub)
+		},
+		"GET /api/internal/access": func(t *testing.T) {
+			o, owner := newOwnedEnv(t)
+			asker := o.namedSession("asker")
+			asker.do(http.MethodPost, "/api/internal/access/mine", map[string]string{"note": "it's me"})
+			all := listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil))
+			require.Len(t, all, 1)
+			a := all[0]
+			assert.Equal(t, asker.sub, a.Sub)
+			require.NotNil(t, a.Username)
+			assert.Equal(t, "asker", *a.Username)
+			require.NotNil(t, a.Note)
+			assert.Equal(t, "it's me", *a.Note)
+			assert.Equal(t, "pending", a.Standing)
+			assert.Nil(t, a.GrantReason)
+			assert.Nil(t, a.DecidedAt)
+		},
+		"POST /api/internal/access/{id}/decision": func(t *testing.T) {
+			o, owner := newOwnedEnv(t)
+			asker := o.sessionClient()
+			asker.do(http.MethodPost, "/api/internal/access/mine", `{}`)
+			asker.do(http.MethodGet, path("me"), nil).requireError(t, http.StatusForbidden, "UNAUTHORIZED")
+			all := listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil))
+			require.Len(t, all, 1)
+			got := exactly[webwire.AccountAccess](t, owner.do(http.MethodPost,
+				"/api/internal/access/"+all[0].ID.String()+"/decision", map[string]string{"decision": "approve"}))
+			assert.Equal(t, "granted", got.Standing)
+			require.NotNil(t, got.GrantReason)
+			assert.Equal(t, "invited", *got.GrantReason)
+			assert.NotNil(t, got.DecidedAt)
+			assert.Equal(t, http.StatusOK, asker.do(http.MethodGet, path("me"), nil).Code, "let in at once")
+		},
+
 		"GET /api/v1/me": func(t *testing.T) {
 			me := u.me(t)
 			assert.Equal(t, personal, me.PersonalProjectID)

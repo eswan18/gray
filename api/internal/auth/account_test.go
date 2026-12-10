@@ -352,14 +352,16 @@ func TestGrayAccountNamesACookieCallersAccount(t *testing.T) {
 	assert.Empty(t, accountHeader(t, rec))
 }
 
-// A caller off the allowlist is refused before it is known: no header.
-func TestGrayAccountIsNotSentToARefusedCaller(t *testing.T) {
+// An account without access is signed in, and refused: its own tag is
+// sent with the refusal, as with any answer to a signed-in cookie caller,
+// since its page holds the account too.
+func TestGrayAccountNamesARefusedCallersOwnAccount(t *testing.T) {
 	allowed := idptest.NewSub()
-	e := newEnv(t, withAllowed(allowed))
+	e := newEnv(t, withOwners(allowed))
 	outsider := idptest.NewSub()
 	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(outsider))))
 	assert.Equal(t, http.StatusForbidden, res.rec.Code)
-	assert.Empty(t, accountHeader(t, res.rec))
+	assert.Equal(t, e.tagOf(outsider), accountHeader(t, res.rec))
 	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(allowed))))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, e.tagOf(allowed), accountHeader(t, res.rec))

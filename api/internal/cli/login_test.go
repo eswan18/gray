@@ -263,7 +263,7 @@ func TestLoginRefusals(t *testing.T) {
 }
 
 func TestLoginWhenNotInvited(t *testing.T) {
-	t.Run("403: the account is not on the server's allowlist", func(t *testing.T) {
+	t.Run("403: the account may not use the server", func(t *testing.T) {
 		s := newSignInEnv(t)
 		s.replyConfig()
 		s.fake.Reply(http.MethodGet, "/api/v1/me",

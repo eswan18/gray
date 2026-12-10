@@ -327,13 +327,17 @@ func TestCallbackWithAnErrorFromIdentity(t *testing.T) {
 	assert.Equal(t, 0, e.idp.CodeCalls())
 }
 
-func TestCallbackForAUserOffTheAllowlist(t *testing.T) {
-	e := newEnv(t, withAllowed(idptest.NewSub()))
+// An account without access is signed in, to ask for access, and sent to
+// /?error=not_invited; it gets no Gray user.
+func TestCallbackForAnAccountWithoutAccess(t *testing.T) {
+	e := newEnv(t, withOwners(idptest.NewSub()))
 	stranger := idptest.NewSub()
 	e.idp.SignInAs(stranger, "mallory")
 	rec := e.callback(t, e.login(url.Values{"returnUrl": {"/tasks"}}), nil)
 	e.assertRedirect(t, rec, "/?error=not_invited")
-	e.assertNoSessionCookies(t, rec)
+	assert.NotNil(t, e.responseCookie(rec, cookieToken), "the session is kept")
+	assert.NotNil(t, e.responseCookie(rec, cookieRefreshToken), "the session is kept")
+	assert.NotNil(t, e.responseCookie(rec, cookieAccount))
 	_, found := e.userRow(stranger)
 	assert.False(t, found)
 	assert.Equal(t, 0, e.userCount())

@@ -35,17 +35,29 @@ const (
 	// characters: users_username_length's bound (migration 0010).
 	maxUsername = 100
 
-	// userCacheTTL is how long a sub's Gray user id is remembered. The
-	// mapping never changes once made, so the bound is only there to keep
-	// the cache from holding ids for users who have left.
+	// userCacheTTL is how long an owner's Gray user id is remembered, or
+	// anyone's while every account may use Gray. The mapping never changes
+	// once made, so the bound is only there to keep the cache from holding
+	// ids for users who have left.
 	userCacheTTL = 60 * time.Second
+	// accessCacheTTL is how long the database's answer on an account that
+	// is not an owner is remembered: its Gray user id when it is approved,
+	// its refusal when not. It bounds how long an owner's decision takes
+	// to reach a server other than the one it was made through, which
+	// forgets the account's entry at once (ForgetAccess): a revoked
+	// account is refused, and an approved one let in, within 30 seconds.
+	accessCacheTTL = 30 * time.Second
 	// userCacheMax bounds the cache's entries.
 	userCacheMax = 10_000
 )
 
 // mapUser returns the Gray user for identity's sub, creating the user, and
-// their personal project, on first sight. The caller must already have
-// checked the allowlist.
+// their personal project, on first sight, if the account may use Gray:
+// always while OWNER_USER_IDS is empty, always for an owner, and otherwise
+// only with an approved row in gray.account_access (accountGranted), read
+// before anything is created, so that an account without access never
+// gets a user row. An account without access is errNotInvited, remembered
+// as the user id is.
 //
 // A sub not in the cache is looked up in the database once, however many
 // requests ask at the same moment: the first starts the lookup, the others
@@ -72,6 +84,9 @@ const (
 // it is never treated as signed out.
 func (a *Auth) mapUser(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error) {
 	if id, ok := a.users.get(sub); ok {
+		if id == uuid.Nil {
+			return uuid.Nil, errNotInvited
+		}
 		return id, nil
 	}
 	c := a.lookups.join(sub, func(c *lookupCall) {
@@ -111,9 +126,26 @@ func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone str
 	if !timezoneShapeOK(timezone) {
 		timezone = fallbackTimezone
 	}
-	id, err := a.ensure(ctx, sub, username, timezone)
-	if v, ok := db.AsViolation(err); ok && v.Kind == db.InvalidParameter && timezone != fallbackTimezone {
-		id, err = a.ensure(ctx, sub, username, fallbackTimezone)
+	ttl, granted := userCacheTTL, true
+	var id uuid.UUID
+	if !a.owners.admits(sub) {
+		ttl = accessCacheTTL
+		granted, err = a.granted(ctx, sub)
+	}
+	switch {
+	case err != nil:
+	case !granted:
+		a.users.refuse(sub, accessCacheTTL)
+		// Anyone with an identity account can cause one, at most once an
+		// accessCacheTTL each.
+		a.logs.log(ctx, slog.LevelInfo, "auth: refused an account without access", "sub", sub)
+		c.err = errNotInvited
+		return
+	default:
+		id, err = a.ensure(ctx, sub, username, timezone)
+		if v, ok := db.AsViolation(err); ok && v.Kind == db.InvalidParameter && timezone != fallbackTimezone {
+			id, err = a.ensure(ctx, sub, username, fallbackTimezone)
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -125,9 +157,13 @@ func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone str
 		c.err = fmt.Errorf("auth: find or create the Gray user: %w", err)
 		return
 	}
-	a.users.put(sub, id)
+	a.users.put(sub, id, ttl)
 	c.id = id
 }
+
+// errNotInvited is an account that may not use Gray: not an owner, and
+// with no approved row in gray.account_access. lookupError answers it 403.
+var errNotInvited = errors.New("auth: the account has no access to Gray")
 
 // errLookupOutOfTime marks a lookup whose own time, LookupTimeout, ran out
 // before it ended.
@@ -180,6 +216,7 @@ const msgLookupTimeout = "The database did not answer in time; try again in a mo
 // not map, logged as its cause deserves; msg and sub are for a failure that
 // is the server's:
 //
+//   - UNAUTHORIZED (403) for an account without access (errNotInvited).
 //   - BUSY when the lookup found no turn, logged at most once a second.
 //   - DATABASE_ERROR, logged at debug level only, when the request itself
 //     ended while it waited: its writer then sends nothing, or TIMEOUT.
@@ -195,6 +232,9 @@ const msgLookupTimeout = "The database did not answer in time; try again in a mo
 func (a *Auth) lookupError(ctx context.Context, err error, msg string, sub uuid.UUID) *httpx.Error {
 	v, fromPostgres := db.AsViolation(err)
 	switch {
+	case errors.Is(err, errNotInvited):
+		// Logged once, where the lookup decided it.
+		return notInvited()
 	case errors.Is(err, errLookupBusy):
 		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup found no turn")
 		return httpx.Busy(msgLookupBusy)
@@ -302,7 +342,8 @@ func (a *Auth) ensureUser(ctx context.Context, sub uuid.UUID, username, timezone
 	var id uuid.UUID
 	err := a.pool.WithNobody(ctx, func(tx pgx.Tx) error {
 		// The canonical form of sub is stored, so that the row is found by
-		// the id, as the allowlist compares it, however identity spells it.
+		// the id, as OWNER_USER_IDS and gray.account_access compare it,
+		// however identity spells it.
 		return tx.QueryRow(ctx, ensureUserSQL, sub.String(), display, timezone).Scan(&id)
 	})
 	if err != nil {
@@ -376,8 +417,8 @@ func cleanDisplayName(s string) string {
 	return s
 }
 
-// userCache remembers identity sub to Gray user id. It is consulted only
-// after the allowlist.
+// userCache remembers identity sub to Gray user id, and an account's
+// refusal as the nil id, each until its entry expires.
 type userCache struct {
 	now func() time.Time
 	mu  sync.Mutex
@@ -407,7 +448,18 @@ func (c *userCache) get(sub uuid.UUID) (uuid.UUID, bool) {
 	return e.id, true
 }
 
-func (c *userCache) put(sub, id uuid.UUID) {
+// refuse remembers that sub may not use Gray, for ttl.
+func (c *userCache) refuse(sub uuid.UUID, ttl time.Duration) { c.put(sub, uuid.Nil, ttl) }
+
+// forget drops what is remembered of sub, so that its next request looks
+// it up again.
+func (c *userCache) forget(sub uuid.UUID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.m, sub)
+}
+
+func (c *userCache) put(sub, id uuid.UUID, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -426,7 +478,7 @@ func (c *userCache) put(sub, id uuid.UUID) {
 			delete(c.m, k)
 		}
 	}
-	c.m[sub] = userEntry{id: id, expires: now.Add(userCacheTTL)}
+	c.m[sub] = userEntry{id: id, expires: now.Add(ttl)}
 }
 
 func (c *userCache) len() int {

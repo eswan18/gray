@@ -74,6 +74,7 @@ func (s *server) getMe() http.Handler {
 		if err != nil {
 			return err
 		}
+		me.Owner = s.isOwner(r)
 		return ok(w, r, me)
 	})
 }
@@ -89,6 +90,7 @@ func (s *server) updateMe() http.Handler {
 		if err != nil {
 			return err
 		}
+		me.Owner = s.isOwner(r)
 		return ok(w, r, me)
 	})
 }

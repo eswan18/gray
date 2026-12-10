@@ -14,9 +14,10 @@ import (
 
 // The sign-in of /mcp, the MCP server. An MCP client presents a bearer
 // token whose audience is MCP_RESOURCE_URL, the MCP server's own resource,
-// never /api's; cookies are never read. MCPGate checks the token and the
-// allowlist with no database work, so that listing the tools touches no
-// database; a tool call looks its Gray user up with MCPUser, when it runs.
+// never /api's; cookies are never read. MCPGate checks the token with no
+// database work, so that listing the tools touches no database; a tool
+// call looks its Gray user up with MCPUser, when it runs, and that lookup
+// decides whether the account may use Gray at all.
 
 // The MCP scopes: the same two the API's bearer tokens carry, neither
 // implying the other.
@@ -87,8 +88,11 @@ func MCPClaimsFrom(ctx context.Context) (MCPClaims, bool) {
 
 // MCPGate is /mcp's sign-in. It answers every refusal itself, with the
 // error envelope, and passes a request on only with a token for the MCP
-// server's resource, from a caller on the allowlist, with gray:read or
-// gray:write, its claims in the context for MCPClaimsFrom. It never reads a
+// server's resource, with gray:read or gray:write, its claims in the
+// context for MCPClaimsFrom. Whether the caller may use Gray is MCPUser's
+// to decide, since only the database knows of an approved account: an
+// account without access may list the tools, and every tool call it makes
+// is refused. It never reads a
 // cookie, never refreshes anything, and does no database work: the Gray
 // user is looked up by MCPUser when a tool runs.
 //
@@ -100,8 +104,6 @@ func MCPClaimsFrom(ctx context.Context) (MCPClaims, bool) {
 //   - A token refused: 401 with error="invalid_token"; the reason is
 //     logged, at most once a second, never sent.
 //   - Identity's keys unreachable: 503 with Retry-After: 30.
-//   - A sub off the allowlist: 403 "This account has not been invited to
-//     Gray yet", with no challenge, since signing in again would not help.
 //   - Neither scope: 403 with error="insufficient_scope" naming both.
 func (a *Auth) MCPGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,11 +141,6 @@ func (a *Auth) MCPGate(next http.Handler) http.Handler {
 			a.refuseMCP(w, r, MCPChallenge("invalid_token", mcpScopes, metadata), err.Error())
 			return
 		}
-		if !a.allowed.allows(claims.sub) {
-			a.logs.log(ctx, slog.LevelInfo, "auth: refused an MCP caller not on the allowlist", "sub", claims.sub)
-			httpx.WriteError(w, r, notInvited())
-			return
-		}
 		if !slices.Contains(claims.scopes, MCPScopeRead) && !slices.Contains(claims.scopes, MCPScopeWrite) {
 			w.Header().Set("WWW-Authenticate", MCPChallenge("insufficient_scope", mcpScopes, metadata))
 			httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized,
@@ -175,11 +172,11 @@ var errNoMCPCaller = errors.New("auth: no MCP caller on the request")
 // on the context: found, or created with their personal project on first
 // sight, by the same cached, single-flight, bounded lookup every other path
 // uses (mapUser). An MCP client sends no time zone, so a user first seen
-// here is in UTC. The allowlist is checked again here, as every path checks
-// it before any lookup.
+// here is in UTC. The lookup decides whether the account may use Gray, as
+// on every path.
 //
-// Its errors are *httpx.Error: UNAUTHORIZED for a caller off the
-// allowlist, and otherwise lookupError's: BUSY when the lookup found no
+// Its errors are *httpx.Error, lookupError's: UNAUTHORIZED (403) for an
+// account without access; BUSY when the lookup found no
 // turn; TIMEOUT when it ran out of time before the database answered, as
 // while the database wakes from suspension; and DATABASE_ERROR otherwise,
 // logged by the error's identifiers, never its message, unless the request
@@ -189,9 +186,6 @@ func (a *Auth) MCPUser(ctx context.Context) (uuid.UUID, error) {
 	c, ok := MCPClaimsFrom(ctx)
 	if !ok {
 		return uuid.Nil, errNoMCPCaller
-	}
-	if !a.allowed.allows(c.Sub) {
-		return uuid.Nil, notInvited()
 	}
 	id, err := a.mapUser(ctx, c.Sub, c.username, "")
 	if err != nil {

@@ -117,19 +117,19 @@ func TestUserCacheIsBounded(t *testing.T) {
 	clock := newTestClock()
 	c := newUserCache(clock.Now)
 	for range userCacheMax + 50 {
-		c.put(uuid.New(), uuid.New())
+		c.put(uuid.New(), uuid.New(), userCacheTTL)
 	}
 	assert.LessOrEqual(t, c.len(), userCacheMax)
 
 	// Expired entries go first.
 	c = newUserCache(clock.Now)
 	old := uuid.New()
-	c.put(old, uuid.New())
+	c.put(old, uuid.New(), userCacheTTL)
 	clock.Advance(userCacheTTL)
 	_, ok := c.get(old)
 	assert.False(t, ok, "an entry a minute old is not used")
 	for range userCacheMax {
-		c.put(uuid.New(), uuid.New())
+		c.put(uuid.New(), uuid.New(), userCacheTTL)
 	}
 	assert.LessOrEqual(t, c.len(), userCacheMax)
 }

@@ -51,6 +51,19 @@ const (
 	// before the route touches the database. A bearer caller needs the
 	// route's Scope.
 	User
+	// Applicant routes are how a signed-in browser account that may not
+	// use Gray asks for access, and the only routes it may use: the
+	// cross-site check, then auth.ApplicantGate, which signs in a browser
+	// session only, whether or not the account may use Gray, and refuses a
+	// bearer token, then the body read into memory and one of the
+	// account's request slots, keyed by its identity account. They make
+	// no Gray user, and the database shows them the account's own access
+	// alone.
+	Applicant
+	// Owner routes are the owners' access page: a User route's chain with
+	// auth.RequireOwner after auth.Require, which refuses a bearer caller
+	// and anyone not in OWNER_USER_IDS, whatever the web app shows.
+	Owner
 	// MCP is POST /mcp, the MCP server: the content-type check
 	// (httpx.JSONOnly), the Origin rule (mcp.OriginRule), its own sign-in,
 	// auth.MCPGate, which reads no cookie and does no database work, then
@@ -72,6 +85,10 @@ func (a Access) String() string {
 		return "session-renewal"
 	case User:
 		return "user"
+	case Applicant:
+		return "applicant"
+	case Owner:
+		return "owner"
 	case MCP:
 		return "mcp"
 	}
@@ -138,6 +155,16 @@ var routeTable = []Route{
 	// app's own that is not a GET.
 	{Method: "POST", Path: "/api/internal/errors", Access: User, Scope: ScopeWrite, Op: "report: an error the web app met",
 		handle: (*server).reportError},
+
+	// Access: a signed-in account without access asks for it, and the
+	// owners decide. The web app's own, browser sessions only.
+	{Method: "GET", Path: "/api/internal/access/mine", Access: Applicant, Op: "auth: OwnStanding",
+		handle: (*server).ownAccess},
+	{Method: "POST", Path: "/api/internal/access/mine", Access: Applicant, Op: "auth: RequestAccess",
+		handle: (*server).requestAccess},
+	{Method: "GET", Path: "/api/internal/access", Access: Owner, Op: "auth: ListAccess", handle: (*server).listAccess},
+	{Method: "POST", Path: "/api/internal/access/{id}/decision", Access: Owner, Op: "auth: DecideAccess",
+		handle: (*server).decideAccess},
 
 	{Method: "GET", Path: "/api/v1/projects", Access: User, Scope: ScopeRead, Op: "ListProjects", handle: (*server).listProjects},
 	{Method: "POST", Path: "/api/v1/projects", Access: User, Scope: ScopeWrite, Op: "CreateProject", handle: (*server).createProject},
@@ -230,6 +257,7 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
 	buffer, limit := s.bodies.Buffer(callerKey), s.requests.Limit(callerKey)
 	mcpBuffer := s.bodies.Buffer(mcpKey)
+	applicantBuffer, applicantLimit := s.bodies.Buffer(applicantKey), s.requests.Limit(applicantKey)
 	signIn := http.NewServeMux()
 	a.Routes(signIn)
 
@@ -250,6 +278,10 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 			h = httpx.Deadline(renewTimeout)(crossSite(route.handle(s)))
 		case User:
 			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(buffer(limit(route.handle(s)))))))
+		case Applicant:
+			h = httpx.Deadline(apiTimeout)(crossSite(a.ApplicantGate(applicantBuffer(applicantLimit(route.handle(s))))))
+		case Owner:
+			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(auth.RequireOwner(a)(buffer(limit(route.handle(s))))))))
 		case MCP:
 			h = httpx.Deadline(apiTimeout)(httpx.JSONOnly(mcp.OriginRule(a.MCPGate(mcpBuffer(route.handle(s))))))
 		default:

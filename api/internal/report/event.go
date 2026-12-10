@@ -11,7 +11,8 @@ import (
 
 // What is sent (api/CLAUDE.md, "What may reach Sentry"). These types are
 // the allowlist: an event holds these fields and no other, and only
-// server.go's, browser.go's and feedback.go's functions fill them. There is
+// server.go's, browser.go's, feedback.go's and access.go's functions fill
+// them. There is
 // no free-form map but tags, whose names are tagNames' alone.
 
 // event is the payload of an "event" or a "feedback" envelope item.
@@ -69,7 +70,9 @@ type frame struct {
 }
 
 // user names an account by its tag (internal/auth's account tag), never
-// by who it is; a feedback's writer also by username (feedback.go).
+// by who it is; a feedback's writer also by username (feedback.go); and a
+// request for access by its identity user id and username, for the owner
+// to recognise (access.go).
 type user struct {
 	ID       string `json:"id,omitempty"`
 	Username string `json:"username,omitempty"`
