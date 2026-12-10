@@ -38,6 +38,7 @@ export function user(overrides: Partial<User> = {}): User {
     new_task_repeat_mode: "schedule",
     new_task_overdue_mode: "stay",
     today: "2026-12-03",
+    owner: false,
     ...overrides,
   };
 }

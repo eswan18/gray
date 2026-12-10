@@ -71,6 +71,17 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
+// newOwnedEnv is newEnv with one owner, whose browser session it returns:
+// every other identity account then needs an owner's approval.
+func newOwnedEnv(t *testing.T, opts ...api.Option) (*env, *client) {
+	t.Helper()
+	e := newEnvNoServer(t)
+	owner := idptest.NewSub()
+	e.cfg.OwnerUserIDs = []uuid.UUID{uuid.MustParse(owner)}
+	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.cfg, opts...)
+	return e, &client{e: e, kind: session, sub: owner, token: e.idp.SessionToken(owner)}
+}
+
 // newEnvNoServer is newEnv without the handler, for a test that builds its
 // own.
 func newEnvNoServer(t *testing.T) *env {
@@ -78,7 +89,7 @@ func newEnvNoServer(t *testing.T) *env {
 	tdb := testdb.Fresh(t)
 	idp := idptest.New(t)
 	cfg := config.Config{AppBaseURL: appBase, MCPResourceURL: mcpResource, Env: "test", CLIClientID: "gray-cli",
-		LogLevel: "info", DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
+		LogLevel: "info", DatabaseMaxConns: config.DefaultDatabaseMaxConns, OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	pool, err := db.Open(context.Background(), tdb.AppURL)
 	require.NoError(t, err)

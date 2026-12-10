@@ -65,11 +65,12 @@ type Harness struct {
 // Option changes the server's configuration before it is built.
 type Option func(*config.Config)
 
-// AllowOnly lists the identity subjects that may sign in.
-func AllowOnly(subs ...string) Option {
+// Owners is OWNER_USER_IDS: these identity subjects are the owners, and
+// any other may use Gray only once an owner approves it.
+func Owners(subs ...string) Option {
 	return func(c *config.Config) {
 		for _, s := range subs {
-			c.AllowedUserIDs = append(c.AllowedUserIDs, uuid.MustParse(s))
+			c.OwnerUserIDs = append(c.OwnerUserIDs, uuid.MustParse(s))
 		}
 	}
 }
@@ -93,7 +94,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 
 	idp := idptest.New(t)
 	cfg := config.Config{AppBaseURL: srv.URL, MCPResourceURL: srv.URL + "/mcp", Env: "test", LogLevel: "info",
-		DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
+		DatabaseMaxConns: config.DefaultDatabaseMaxConns, OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	for _, opt := range opts {
 		opt(&cfg)

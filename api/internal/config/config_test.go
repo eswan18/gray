@@ -40,7 +40,7 @@ func complete() map[string]string {
 		"APP_BASE_URL":       "https://gray.example.com",
 		"API_RESOURCE_URL":   "https://gray.example.com/api",
 		"MCP_RESOURCE_URL":   "https://gray.example.com/mcp",
-		"ALLOWED_USER_IDS":   user1 + "," + user2,
+		"OWNER_USER_IDS":     user1 + "," + user2,
 		"ENV":                "prod",
 		"LOG_LEVEL":          "debug",
 		"PORT":               "8080",
@@ -108,7 +108,7 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 		AppBaseURL:       "https://gray.example.com",
 		APIResourceURL:   "https://gray.example.com/api",
 		MCPResourceURL:   "https://gray.example.com/mcp",
-		AllowedUserIDs:   []uuid.UUID{uuid.MustParse(user1), uuid.MustParse(user2)},
+		OwnerUserIDs:     []uuid.UUID{uuid.MustParse(user1), uuid.MustParse(user2)},
 		Env:              "prod",
 		LogLevel:         "debug",
 		Host:             "127.0.0.1",
@@ -130,7 +130,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, "", cfg.Host, "the default is every interface")
 	assert.Equal(t, "./web/dist", cfg.WebDist)
 	assert.False(t, cfg.Production)
-	assert.Empty(t, cfg.AllowedUserIDs)
+	assert.Empty(t, cfg.OwnerUserIDs)
 	assert.Empty(t, cfg.IDPClientID)
 	assert.Empty(t, cfg.IDPClientSecret)
 	assert.Empty(t, cfg.APIResourceURL)
@@ -255,7 +255,7 @@ func TestLoadPort(t *testing.T) {
 	}
 }
 
-func TestLoadAllowedUserIDs(t *testing.T) {
+func TestLoadOwnerUserIDs(t *testing.T) {
 	id1, id2 := uuid.MustParse(user1), uuid.MustParse(user2)
 	for _, c := range []struct {
 		value string
@@ -272,14 +272,14 @@ func TestLoadAllowedUserIDs(t *testing.T) {
 		{user2 + "," + strings.ToUpper(user2) + "," + user1, []uuid.UUID{id2, id1}},
 	} {
 		t.Run(fmt.Sprintf("%q", c.value), func(t *testing.T) {
-			cfg, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", c.value)))
+			cfg, err := config.Load(getenv(with(with(complete(), "ENV", "staging"), "OWNER_USER_IDS", c.value)))
 			require.NoError(t, err)
-			assert.Equal(t, c.want, cfg.AllowedUserIDs)
+			assert.Equal(t, c.want, cfg.OwnerUserIDs)
 		})
 	}
 }
 
-func TestLoadRefusesMalformedAllowedUserID(t *testing.T) {
+func TestLoadRefusesMalformedOwnerUserID(t *testing.T) {
 	for _, c := range []struct {
 		value string
 		entry string
@@ -294,27 +294,78 @@ func TestLoadRefusesMalformedAllowedUserID(t *testing.T) {
 		{strings.ReplaceAll(user1, "-", ""), "entry 1"},
 	} {
 		t.Run(fmt.Sprintf("%q", c.value), func(t *testing.T) {
-			_, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", c.value)))
+			_, err := config.Load(getenv(with(complete(), "OWNER_USER_IDS", c.value)))
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "ALLOWED_USER_IDS "+c.entry+" ")
+			assert.Contains(t, err.Error(), "OWNER_USER_IDS "+c.entry+" ")
 			assert.Contains(t, err.Error(), "not a UUID")
 		})
 	}
 }
 
-func TestLoadRefusesTheNilUUIDInAllowedUserIDs(t *testing.T) {
-	_, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", user1+", "+uuid.Nil.String())))
+func TestLoadRefusesTheNilUUIDInOwnerUserIDs(t *testing.T) {
+	_, err := config.Load(getenv(with(complete(), "OWNER_USER_IDS", user1+", "+uuid.Nil.String())))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ALLOWED_USER_IDS entry 2 is the nil UUID")
+	assert.Contains(t, err.Error(), "OWNER_USER_IDS entry 2 is the nil UUID")
 }
 
 func TestSignInOpen(t *testing.T) {
-	cfg, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", " ")))
+	cfg, err := config.Load(getenv(with(with(complete(), "ENV", "staging"), "OWNER_USER_IDS", " ")))
 	require.NoError(t, err)
 	assert.True(t, cfg.SignInOpen())
-	cfg, err = config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", user1)))
+	cfg, err = config.Load(getenv(with(complete(), "OWNER_USER_IDS", user1)))
 	require.NoError(t, err)
 	assert.False(t, cfg.SignInOpen())
+}
+
+// Production never lets anyone in: it refuses to start without an owner,
+// whatever else says so, since an empty list opens Gray to every identity
+// account.
+func TestProductionNeedsAnOwner(t *testing.T) {
+	for _, env := range []string{"prod", "production", "PROD"} {
+		for _, value := range []string{"", "  "} {
+			_, err := config.Load(getenv(with(with(complete(), "ENV", env), "OWNER_USER_IDS", value)))
+			require.Error(t, err, "%s %q", env, value)
+			assert.Contains(t, err.Error(), "OWNER_USER_IDS is required when ENV is prod or production")
+		}
+		_, err := config.Load(getenv(without(with(complete(), "ENV", env), "OWNER_USER_IDS")))
+		require.Error(t, err, env)
+	}
+	for _, env := range []string{"staging", "local", "test"} {
+		cfg, err := config.Load(getenv(with(with(complete(), "ENV", env), "OWNER_USER_IDS", "")))
+		require.NoError(t, err, env)
+		assert.True(t, cfg.SignInOpen())
+	}
+}
+
+// ALLOWED_USER_IDS, the name the owners' ids had, grants nothing: it may
+// only repeat OWNER_USER_IDS, for the release before, which reads it.
+func TestTheRetiredAllowlist(t *testing.T) {
+	staging := with(complete(), "ENV", "staging")
+	for _, c := range []struct {
+		owners, retired string
+		ok              bool
+	}{
+		{user1, "", true},
+		{user1, user1, true},
+		{user1 + "," + user2, " " + strings.ToUpper(user2) + ", " + user1, true},
+		{user1, user1 + "," + user1, true},
+		{user1, user2, false},
+		{user1, user1 + "," + user2, false},
+		{user1 + "," + user2, user1, false},
+		{"", user1, false},
+		{user1, "not-a-uuid", false},
+	} {
+		cfg, err := config.Load(getenv(with(with(staging, "OWNER_USER_IDS", c.owners), "ALLOWED_USER_IDS", c.retired)))
+		if !c.ok {
+			require.Error(t, err, "%q %q", c.owners, c.retired)
+			assert.Contains(t, err.Error(), "ALLOWED_USER_IDS")
+			assert.NotContains(t, err.Error(), user2)
+			continue
+		}
+		require.NoError(t, err, "%q %q", c.owners, c.retired)
+		owners, _ := config.Load(getenv(with(staging, "OWNER_USER_IDS", c.owners)))
+		assert.Equal(t, owners.OwnerUserIDs, cfg.OwnerUserIDs, "the retired name adds nobody")
+	}
 }
 
 // urlVariables are the URL variables a malformed value of which stops the
@@ -511,7 +562,7 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 		"APP_BASE_URL":      "https://" + marker + ".example/path",
 		"API_RESOURCE_URL":  "https://user:" + marker + "@",
 		"MCP_RESOURCE_URL":  "https://" + marker + ".example/elsewhere",
-		"ALLOWED_USER_IDS":  marker + "@example.com",
+		"OWNER_USER_IDS":    marker + "@example.com",
 		"HOST":              marker + "-host",
 		"WEB_DIST":          marker + "-web",
 		"PORT":              "abc",
@@ -523,7 +574,7 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), marker)
 	for _, name := range []string{"DATABASE_URL", "IDP_BASE_URL", "IDP_PUBLIC_URL", "IDP_AUDIENCE",
-		"APP_BASE_URL", "API_RESOURCE_URL", "ALLOWED_USER_IDS", "PORT", "LOG_LEVEL"} {
+		"APP_BASE_URL", "API_RESOURCE_URL", "OWNER_USER_IDS", "PORT", "LOG_LEVEL"} {
 		assert.Contains(t, err.Error(), name)
 	}
 

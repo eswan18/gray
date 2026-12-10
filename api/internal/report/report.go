@@ -1,15 +1,16 @@
-// Package report sends the server's errors, the browser's, and people's
-// feedback to Sentry. The browser never talks to Sentry: it sends to the
+// Package report sends the server's errors, the browser's, people's
+// feedback and the owners' notices of requests for access to Sentry. The browser never talks to Sentry: it sends to the
 // server, which holds the DSN.
 //
 // What leaves is decided here alone, by the event types of event.go and
-// the three functions that fill them: serverEvent (a log record at ERROR),
-// browserEvent and feedbackEvent. Nothing of a person's tasks, no token,
+// the four functions that fill them: serverEvent (a log record at ERROR),
+// browserEvent, feedbackEvent and accessEvent. Nothing of a person's tasks, no token,
 // cookie, header, query string, path or error text is among their fields
 // (TestNothingForbiddenLeaves).
 //
 // Envelopes are written by hand and sent to the DSN's endpoint only: errors
-// through a queue of queueSize, one goroutine, no retry; feedback
+// and notices of requests for access through a queue of queueSize, one
+// goroutine, no retry; feedback
 // synchronously, so that its route can say whether Sentry took it. A nil
 // *Reporter is reporting turned off: every method does nothing, and
 // Feedback answers ErrOff.
@@ -118,6 +119,7 @@ type Reporter struct {
 	feedbackHourBy *windows
 	feedbackDayBy  *windows
 	feedbackDay    *window
+	accessDay      *window
 }
 
 // New starts a Reporter for o.DSN: one goroutine, which waits on the
@@ -151,6 +153,7 @@ func New(o Options) *Reporter {
 		feedbackHourBy: newWindows(feedbackPerPersonHr, time.Hour),
 		feedbackDayBy:  newWindows(feedbackPerPersonDay, 24*time.Hour),
 		feedbackDay:    newWindow(feedbackPerDay, 24*time.Hour),
+		accessDay:      newWindow(accessPerDay, 24*time.Hour),
 	}
 	go r.run()
 	return r
@@ -199,7 +202,13 @@ func (r *Reporter) base(platform, level string) event {
 // the queue is full, closed, or paused by a 429, and a browser's when
 // only serverReserve places are left. It never waits.
 func (r *Reporter) enqueue(ev event, fromBrowser bool) {
-	body, err := envelope("event", ev, r.now())
+	r.enqueueItem("event", ev, fromBrowser)
+}
+
+// enqueueItem is enqueue for an item of type itemType ("event" or
+// "feedback").
+func (r *Reporter) enqueueItem(itemType string, ev event, fromBrowser bool) {
+	body, err := envelope(itemType, ev, r.now())
 	if err != nil || len(body) > maxEnvelope {
 		r.dropped.Add(1)
 		return

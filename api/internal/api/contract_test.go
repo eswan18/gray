@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/api"
+	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -42,12 +43,18 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 	var comment wire.Comment
 	u.mustDo(t, http.MethodPost, path("tasks", task.ShortID, "comments"), map[string]string{"body": "c"}, &comment)
 
+	// An account's access, which only an owner names.
+	o, owner := newOwnedEnv(t)
+	o.sessionClient().do(http.MethodPost, "/api/internal/access/mine", `{}`)
+	access := listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil))
+	require.Len(t, access, 1)
+
 	// Each route with an id in its path, with each other form of the id of
 	// the thing it names.
 	ids := map[string]uuid.UUID{
 		"/api/v1/projects/": project.ID, "/api/v1/labels/": label.ID,
 		"/api/v1/filters/": filter.ID, "/api/v1/comments/": comment.ID,
-		"/api/internal/projects/": project.ID,
+		"/api/internal/projects/": project.ID, "/api/internal/access/": access[0].ID,
 	}
 	bodies := map[string]any{http.MethodPatch: `{}`, http.MethodPost: `{"name":"x"}`}
 	checked := 0
@@ -62,13 +69,19 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 			}
 		}
 		require.NotEqual(t, uuid.Nil, id, "no id for %s", route.Path)
+		c, body := u, bodies[route.Method]
+		if route.Access == api.Owner {
+			c, body = owner, `{"decision":"approve"}`
+		}
 		for _, form := range otherForms(id) {
 			target := strings.ReplaceAll(route.Path, "{id}", form)
-			u.do(route.Method, target, bodies[route.Method]).requireError(t, http.StatusNotFound, "NOT_FOUND")
+			c.do(route.Method, target, body).requireError(t, http.StatusNotFound, "NOT_FOUND")
 			checked++
 		}
 	}
-	assert.Equal(t, 13*3, checked, "every route with an id, in each other form")
+	assert.Equal(t, 14*3, checked, "every route with an id, in each other form")
+	assert.Equal(t, access, listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil)),
+		"no decision was made")
 
 	// Each is still there, unchanged, by its usual form.
 	var gotProject wire.Project
@@ -119,28 +132,32 @@ var bodyFor = map[string]string{
 	"POST /api/v1/feedback":             `{"kind":"bug","message":"x"}`,
 	"POST /api/internal/errors": `{"kind":"error","name":"","message":"","stack":"","screen":"","layout":"",` +
 		`"reference":""}`,
-	"POST /api/internal/session/renew":     ``,
-	"POST /api/v1/logout":                  ``,
-	"DELETE /api/v1/projects/{id}":         ``,
-	"DELETE /api/v1/labels/{id}":           ``,
-	"DELETE /api/v1/tasks/{ref}":           ``,
-	"POST /api/v1/tasks/{ref}/reopen":      ``,
-	"DELETE /api/v1/comments/{id}":         ``,
-	"DELETE /api/v1/filters/{id}":          ``,
-	"GET /api/v1/config":                   ``,
-	"GET /api/v1/me":                       ``,
-	"GET /api/v1/projects":                 ``,
-	"GET /api/v1/projects/{id}":            ``,
-	"GET /api/v1/projects/{id}/labels":     ``,
-	"GET /api/v1/tasks":                    ``,
-	"GET /api/v1/tasks/{ref}":              ``,
-	"GET /api/v1/tasks/{ref}/events":       ``,
-	"GET /api/v1/tasks/{ref}/record":       ``,
-	"GET /api/v1/tasks/{ref}/comments":     ``,
-	"GET /api/v1/filters":                  ``,
-	"GET /api/v1/filters/{id}":             ``,
-	"GET /api/internal/home":               ``,
-	"GET /api/internal/projects/{id}/home": ``,
+	"POST /api/internal/session/renew":        ``,
+	"POST /api/v1/logout":                     ``,
+	"DELETE /api/v1/projects/{id}":            ``,
+	"DELETE /api/v1/labels/{id}":              ``,
+	"DELETE /api/v1/tasks/{ref}":              ``,
+	"POST /api/v1/tasks/{ref}/reopen":         ``,
+	"DELETE /api/v1/comments/{id}":            ``,
+	"DELETE /api/v1/filters/{id}":             ``,
+	"GET /api/v1/config":                      ``,
+	"GET /api/v1/me":                          ``,
+	"GET /api/v1/projects":                    ``,
+	"GET /api/v1/projects/{id}":               ``,
+	"GET /api/v1/projects/{id}/labels":        ``,
+	"GET /api/v1/tasks":                       ``,
+	"GET /api/v1/tasks/{ref}":                 ``,
+	"GET /api/v1/tasks/{ref}/events":          ``,
+	"GET /api/v1/tasks/{ref}/record":          ``,
+	"GET /api/v1/tasks/{ref}/comments":        ``,
+	"GET /api/v1/filters":                     ``,
+	"GET /api/v1/filters/{id}":                ``,
+	"GET /api/internal/home":                  ``,
+	"GET /api/internal/projects/{id}/home":    ``,
+	"GET /api/internal/access/mine":           ``,
+	"POST /api/internal/access/mine":          `{"note":"x"}`,
+	"GET /api/internal/access":                ``,
+	"POST /api/internal/access/{id}/decision": `{"decision":"approve"}`,
 }
 
 // Every route refuses a query parameter it does not take, and every route
@@ -156,6 +173,9 @@ func TestEveryRouteRefusesWhatItDoesNotTake(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	u := e.user()
+	// The access routes need a browser session, an owner's for the
+	// owners' routes.
+	_, owner := newOwnedEnv(t)
 	checked := 0
 	for _, route := range api.Routes() {
 		key := route.Method + " " + route.Path
@@ -167,7 +187,11 @@ func TestEveryRouteRefusesWhatItDoesNotTake(t *testing.T) {
 			body, known := bodyFor[key]
 			require.True(t, known, "bodyFor has no body for %s", key)
 			c := u
-			if route.Access != api.User {
+			switch route.Access {
+			case api.User:
+			case api.Applicant, api.Owner:
+				c = owner
+			default:
 				c = e.anon()
 			}
 			send := func(target, body string) *response {

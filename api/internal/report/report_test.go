@@ -706,3 +706,56 @@ func TestARecoveredPanicIsReported(t *testing.T) {
 	}
 	assert.True(t, found, "the handler's own frame is among them")
 }
+
+// An owner's notice of a request for access carries the account's sub,
+// username and note, and nothing else; it is user feedback, so it arrives
+// as a person's feedback does.
+func TestAnAccessNoticeCarriesOnlyTheAccount(t *testing.T) {
+	in, c := reporttest.New(t), newClock()
+	r := newReporter(t, in, c)
+	sub := "5d1f9c2e-3b4a-4c6d-8e7f-a1b2c3d4e5f6"
+	r.AccessRequest(AccessRequest{Sub: sub, Username: "newcomer", Note: "  Hi, it's Sam from the climbing gym.\n"})
+	r.AccessRequest(AccessRequest{Sub: sub, Username: "", Note: ""})
+	drain(t, r)
+	got := in.Envelopes()
+	require.Len(t, got, 2)
+	for _, env := range got {
+		assert.Equal(t, "feedback", env.Items[0].Type())
+		ev := payload(t, env)
+		for key := range ev {
+			assert.Contains(t, []string{"event_id", "timestamp", "platform", "level", "logger", "release",
+				"environment", "contexts", "tags", "user", "sdk"}, key)
+		}
+		assert.Equal(t, "gray-access", ev["logger"])
+		assert.Equal(t, map[string]any{"kind": "access_request"}, ev["tags"])
+	}
+	first, second := payload(t, got[0]), payload(t, got[1])
+	assert.Equal(t, map[string]any{"feedback": map[string]any{
+		"message": "Request for access to Gray from newcomer (identity user id " + sub + ").\n\n" +
+			"Hi, it's Sam from the climbing gym.",
+		"name": "newcomer"}}, first["contexts"])
+	assert.Equal(t, map[string]any{"id": sub, "username": "newcomer"}, first["user"])
+	assert.Equal(t, map[string]any{"feedback": map[string]any{
+		"message": "Request for access to Gray from an account with no username (identity user id " + sub + ")."}},
+		second["contexts"])
+	assert.Equal(t, map[string]any{"id": sub}, second["user"])
+}
+
+// The notices are bounded in a day, and an off reporter sends none and
+// does not fail.
+func TestAccessNoticesAreBounded(t *testing.T) {
+	in, c := reporttest.New(t), newClock()
+	r := newReporter(t, in, c)
+	for range accessPerDay + 3 {
+		r.AccessRequest(AccessRequest{Sub: "5d1f9c2e-3b4a-4c6d-8e7f-a1b2c3d4e5f6"})
+	}
+	assert.EqualValues(t, 3, r.Capped())
+	c.Add(24 * time.Hour)
+	r.AccessRequest(AccessRequest{Sub: "5d1f9c2e-3b4a-4c6d-8e7f-a1b2c3d4e5f6"})
+	assert.EqualValues(t, 3, r.Capped(), "a new day")
+	drain(t, r)
+	assert.EqualValues(t, accessPerDay+1, int64(len(in.Envelopes()))+r.Dropped())
+
+	var off *Reporter
+	off.AccessRequest(AccessRequest{Sub: "5d1f9c2e-3b4a-4c6d-8e7f-a1b2c3d4e5f6"})
+}

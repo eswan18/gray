@@ -234,6 +234,21 @@ describe("reporting a problem", () => {
   );
 });
 
+describe("access", () => {
+  it("is offered to an owner, and goes to the Access page", async () => {
+    const { user } = setup(makeUser({ owner: true }));
+    await user.click(account());
+    await user.click(item("Access"));
+    expect(screen.getByTestId("where")).toHaveTextContent("/access");
+  });
+
+  it("is not offered to anyone else", async () => {
+    const { user } = setup(makeUser({ owner: false }));
+    await user.click(account());
+    expect(within(menu()).queryByRole("menuitem", { name: "Access" })).toBeNull();
+  });
+});
+
 describe("signing out", () => {
   it("posts JSON with no body, then forgets the drafts and the cache, and goes to /", async () => {
     const answer = deferred();

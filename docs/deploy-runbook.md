@@ -566,7 +566,7 @@ that creates it (4b, 4e, 4f or 5b).
 
    ```sh
    cd <gray-checkout> && gh pr checkout 20
-   grep -H -E 'CLI_CLIENT_ID|ALLOWED_USER_IDS' k8s/prod/configmap-env.yaml k8s/staging/configmap-env.yaml
+   grep -H -E 'CLI_CLIENT_ID|OWNER_USER_IDS' k8s/prod/configmap-env.yaml k8s/staging/configmap-env.yaml
    ```
 
    `k8s/prod/configmap-env.yaml` must name the **Gray CLI** client and
@@ -718,8 +718,9 @@ Check the period your plan allows before deciding: the dialog offers only
 your plan's periods and durations (on the free plan, 10 seconds for both,
 one rule, IP only). If it offers others, keep about 5 sign-in requests per
 10 seconds per address. The expression uses only the path, which every plan
-permits; it needs no host, because only `app.graytasks.com` passes through
-Cloudflare's edge (staging is DNS-only).
+permits; it needs no host, because the only other host that passes through
+Cloudflare's edge is the landing page at `graytasks.com`, static files with
+no such path (staging is DNS-only).
 
 ```sh
 for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app.graytasks.com/oauth/login; done; echo
@@ -786,8 +787,9 @@ promoted.
      to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
      identity is in the same preview they resolve to staging's own values.
    - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`,
-     `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or
-     `DATABASE_URL_FILE`. Each of the first seven inherits staging's value
+     `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `ALLOWED_USER_IDS`,
+     `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`. Each of the first
+     eight inherits staging's value
      from `k8s/staging/configmap-env.yaml` (a preview's inherited
      `MCP_RESOURCE_URL` names staging, not the preview, so a preview serves
      no MCP, as intended), and `DATABASE_URL_FILE` beside the
@@ -861,8 +863,9 @@ the synced Secret exists only while a pod mounts its class.
   names the new SHA.
 
 **If it fails:** sign-in errors at identity mean the registrations
-(step 5) or, for staging, the reset (5d); a `403` "not invited" means
-`ALLOWED_USER_IDS`; the server's log (`kubectl -n gray-<env> logs deploy/gray`)
+(step 5) or, for staging, the reset (5d); a `403` "not invited" means an
+account that is neither in `OWNER_USER_IDS` nor let in ("Who may use
+Gray", below); the server's log (`kubectl -n gray-<env> logs deploy/gray`)
 names any other cause without quoting a token.
 
 ## 13. Infra: the uptime check
@@ -1039,8 +1042,8 @@ look.
   (`https://identity.ethanswan.com/oauth/connected-apps`) → disconnect.
   Gray checks tokens itself and never asks identity about one, so the
   assistant's access ends when its access token expires, within the hour.
-- **One person:** remove them from `ALLOWED_USER_IDS`; refused at their
-  next request, as everywhere.
+- **One person:** Revoke on the Access page ("Who may use Gray", below);
+  refused at their next tool call, as everywhere.
 - **New sign-ins:** `./identity-cli --env <env> resource update
   https://app.graytasks.com/mcp --dynamic-clients=false` (in both
   databases) stops identity issuing new tokens for it; issued ones work
@@ -1213,6 +1216,65 @@ limit) and for the server failing before it can send.
   versions disable … --secret=gray_<env>_sentry_dsn`): a class still
   naming a secret without an enabled version fails the next pod's mount.
 
+## Who may use Gray
+
+The owners are `OWNER_USER_IDS` in `k8s/<env>/configmap-env.yaml`: your
+identity user id. They may always use Gray, and they alone decide who
+else may; production refuses to start without one. Changing the owners is
+a pull request, then, once ArgoCD has synced it, `kubectl -n gray-<env>
+rollout restart deploy/gray`, since a pod reads its environment only when
+it starts. Everyone else needs an owner's approval, kept in the database
+(`gray.account_access`), so letting someone in needs no deploy.
+
+### Letting someone in
+
+1. Send them the app's address (`https://app.graytasks.com`, or staging's).
+   They sign in with their identity account, are told Gray is
+   invite-only, and press **Request access**, with a note if they like.
+2. With reporting on ("Feedback and error tracking"), Sentry shows a user
+   feedback "Request for access to Gray from <username> (identity user id
+   <sub>).", with their note. Without it, or past 20 notices in a day,
+   nothing tells you: look.
+3. In Gray, **Account → Access**. Their request is under **Requests**:
+   **Approve**. They are in at their next request; their page's **Check
+   again**, or a reload, opens Gray.
+
+**Decline** instead turns them away: they are told only that the account
+is not invited, and cannot ask again. Either may be undone later on the
+same page: **Approve** under **Turned away**, or **Revoke** under **Let
+in**, which refuses them at their next request. A decision takes effect
+at once on the pod that made it, and within 30 seconds on any other.
+
+**Without the web app** (the owner's sign-in broken, say): as the
+database's owner (`owner_psql <env>`, "Migrations", below), with their
+identity user id,
+
+```sql
+INSERT INTO gray.account_access (idp_user_id, standing, grant_reason, decided_at)
+VALUES ('<sub>', 'granted', 'invited', now())
+ON CONFLICT (idp_user_id) DO UPDATE SET standing = 'granted', grant_reason = 'invited', decided_at = now();
+```
+
+lets them in within 30 seconds (`<sub>` in lower case, as identity gives
+it); `UPDATE gray.account_access SET standing = 'revoked', grant_reason =
+NULL, decided_at = now() WHERE idp_user_id = '<sub>'` shuts them out as
+fast.
+
+### `ALLOWED_USER_IDS`, retired
+
+`OWNER_USER_IDS` was called `ALLOWED_USER_IDS`, and the releases before it
+read only that name, as the only accounts that may sign in: with it
+missing, they let in anyone with an identity account. Each ConfigMap
+syncs on merge, while production runs its release until the next
+`bif promote gray`, so both ConfigMaps keep `ALLOWED_USER_IDS` with the
+same ids as `OWNER_USER_IDS`. The current server lets no one in by it,
+and refuses to start if it names other ids. Once production runs a
+release that reads `OWNER_USER_IDS` (the image `kubectl -n gray-prod get
+deploy gray -o jsonpath='{.spec.template.spec.containers[0].image}'`
+names is one with `OWNER_USER_IDS` in its `k8s/prod/configmap-env.yaml`),
+remove `ALLOWED_USER_IDS` from both ConfigMaps and from `section8` in
+`api/internal/deploytest/config_test.go` in one pull request.
+
 ## How a release reaches production
 
 1. Every push to `main` runs Cloud Build's `gray-build` trigger (2nd gen,
@@ -1248,7 +1310,7 @@ the base must therefore keep to is in `k8s/CLAUDE.md`.
 | Variables | Where they are set |
 |---|---|
 | `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
-| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
+| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 | `SENTRY_DSN_FILE` | `gray-<env>-env-config`, naming `/mnt/secrets/SENTRY_DSN`: the file exists once the owner stores the DSN and adds it to the app's class, never synced to the Secret ("Feedback and error tracking: turning it on", above) |

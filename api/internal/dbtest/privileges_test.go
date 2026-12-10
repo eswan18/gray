@@ -62,8 +62,11 @@ func TestAppRoleCannotWriteMemberships(t *testing.T) {
 // created_by, author_id, actor_id, idp_user_id, personal_project_id,
 // filters.user_id, and the children's task_id, label_id and project_id.
 // users.username is identity's username, which only sign-in writes, on the
-// signed-in user's own row (migration 0010).
+// signed-in user's own row (migration 0010). account_access's are an
+// owner's decision alone: whose row it is, its username and its note are
+// never rewritten.
 var appUpdatableColumns = map[string][]string{
+	"account_access": {"standing", "grant_reason", "decided_at"},
 	"users": {"display_name", "timezone", "new_task_repeat_mode",
 		"new_task_overdue_mode", "deleted_at", "username"},
 	"projects":        {"name", "deleted_at"},
@@ -88,7 +91,10 @@ func TestAppRoleUpdatableColumns(t *testing.T) {
 // task_events.occurred_at, whose default is the record of when it happened.
 // Who did it (created_by, author_id, actor_id, filters.user_id) is
 // insertable, and the INSERT policies require it to be the current user.
+// An account asks for access with its own id, its username and a note; its
+// standing is the default, pending, which the INSERT policy requires.
 var appInsertableColumns = map[string][]string{
+	"account_access":  {"idp_user_id", "username", "note"},
 	"users":           nil,
 	"projects":        nil,
 	"project_members": nil,
@@ -230,6 +236,7 @@ func TestTablePrivileges(t *testing.T) {
 	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
 	holds := map[string]map[string][]string{
 		"gray_app": {
+			"account_access":  {"SELECT", "INSERT", "UPDATE"},
 			"users":           {"SELECT", "UPDATE"},
 			"projects":        {"SELECT", "UPDATE"},
 			"project_members": {"SELECT"},
@@ -353,7 +360,7 @@ func TestAppRoleOwnsNothing(t *testing.T) {
 }
 
 // gray_app may call every function but the trigger functions; gray_filter
-// only the two that the views and policies call; gray_views and PUBLIC none.
+// only the two that the views and the policies of the tables it reads call; gray_views and PUBLIC none.
 // A function in a view or a policy runs as the caller, not as the
 // view's owner, so gray_views never calls them. Nobody needs EXECUTE on a
 // trigger function: Postgres does not check it when the trigger fires.
@@ -364,6 +371,8 @@ func TestFunctionGrants(t *testing.T) {
 		"gray.current_user_id()":             {true, false, true, false},
 		"gray.member_project_ids()":          {true, false, true, false},
 		"gray.ensure_user(text, text, text)": {true, false, false, false},
+		"gray.current_account()":             {true, false, false, false},
+		"gray.current_account_is_owner()":    {true, false, false, false},
 		"gray.create_project(text)":          {true, false, false, false},
 		"gray.check_iana_timezone()":         {false, false, false, false},
 		"gray.check_task_label_in_project()": {false, false, false, false},

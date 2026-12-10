@@ -119,9 +119,9 @@ func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
 // compares the state with its cookie in constant time, checks that the code
 // has the shape of identity's codes, takes a call from the budget's
 // exchange share, exchanges the code as a confidential client, validates
-// the access token as a session token, applies the allowlist, finds or
-// creates the user, sets the session cookies and sends the browser to the
-// return path.
+// the access token as a session token, finds or creates the user of an
+// account with access, sets the session cookies and sends the browser to
+// the return path.
 //
 // Every refusal before the exchange is made without calling identity, so a
 // flood of made-up callbacks costs identity nothing, and even callbacks
@@ -130,8 +130,10 @@ func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
 //
 // The sign-in's own cookies are cleared whatever happens: an attempt is
 // spent once it comes back. Every failure sets no session cookie and sends
-// the browser to /?error=sign_in_failed, or /?error=not_invited for someone
-// off the allowlist; identity's error text is never passed on.
+// the browser to /?error=sign_in_failed; identity's error text is never
+// passed on. An account without access is not a failure: it gets its
+// session, and no Gray user, and goes to /?error=not_invited, where the
+// web app offers to ask for access.
 func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
@@ -199,12 +201,9 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		fail("identity's token was refused", err)
 		return
 	}
-	if !a.allowed.allows(claims.sub) {
-		a.logs.log(ctx, slog.LevelInfo, "auth: refused a sign-in not on the allowlist", "sub", claims.sub)
-		a.redirect(w, pathNotInvited)
-		return
-	}
-	if _, err := a.mapUser(ctx, claims.sub, claims.username, sign.timezone); err != nil {
+	_, err = a.mapUser(ctx, claims.sub, claims.username, sign.timezone)
+	refused := errors.Is(err, errNotInvited)
+	if err != nil && !refused {
 		level := slog.LevelError
 		if errors.Is(err, errLookupBusy) || ctx.Err() != nil {
 			level = slog.LevelWarn
@@ -219,6 +218,14 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	a.setAccount(w, claims.sub)
 	// A new sign-in may refresh at once.
 	a.clearCookie(w, cookieBackoff)
+	if refused {
+		// Signed in, without access: the session is kept, so that the
+		// page can offer to ask for access (Applicant), and lets the
+		// account in once an owner approves it.
+		slog.InfoContext(ctx, "auth: signed in without access", "sub", claims.sub)
+		a.redirect(w, pathNotInvited)
+		return
+	}
 	slog.InfoContext(ctx, "auth: signed in", "sub", claims.sub)
 	// The return path was signed at login; it is checked again all the same.
 	a.redirect(w, safeReturnPath(sign.returnPath))

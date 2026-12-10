@@ -678,7 +678,7 @@ func TestNothingSecretIsLogged(t *testing.T) {
 	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
-	e := newEnv(t, withAllowed(idptest.NewSub()))
+	e := newEnv(t, withOwners(idptest.NewSub()))
 	var secrets []string
 	add := func(s ...string) { secrets = append(secrets, s...) }
 	add(e.cfg.IDPClientSecret)
@@ -699,7 +699,8 @@ func TestNothingSecretIsLogged(t *testing.T) {
 			add(c.Value)
 		}
 	}
-	// Bearer and session refusals, off the allowlist and with bad tokens.
+	// Bearer and session refusals, of an account without access and of bad
+	// tokens.
 	bad := e.idp.Token(idptest.TokenOptions{Alg: "HS256"})
 	stranger := e.idp.BearerToken(idptest.NewSub(), "gray:read")
 	add(bad, stranger)

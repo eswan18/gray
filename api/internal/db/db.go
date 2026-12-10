@@ -1,15 +1,17 @@
-// Package db is the connection pool and the only two ways the server runs a
-// query: WithUser and WithNobody.
+// Package db is the connection pool and the only four ways the server runs
+// a query: WithUser, WithNobody, WithAccount and WithOwner.
 //
-// Authorization is the database's. Every policy reads the current user
-// through gray.current_user_id(), which reads the transaction-local setting
-// app.current_user_id and is NULL when it is missing or not a uuid. Each of
-// WithUser and WithNobody opens a READ COMMITTED transaction whose first
-// statement sets that setting for the transaction only, runs fn inside it,
-// and commits, or rolls back on an error or a panic. Pool has no other way
-// to reach the database: no Query, no Exec, no access to the pgx pool. So no
-// query can run with a current user left over from someone else's request,
-// or with none by accident.
+// Authorization is the database's. Every policy reads who is asking through
+// gray.current_user_id(), which reads the transaction-local setting
+// app.current_user_id and is NULL when it is missing or not a uuid, or, for
+// gray.account_access alone, through gray.current_account() and
+// gray.current_account_is_owner(), which read app.current_account and
+// app.account_owner. Each of the four opens a READ COMMITTED transaction
+// whose first statement sets all three settings for the transaction only,
+// runs fn inside it, and commits, or rolls back on an error or a panic.
+// Pool has no other way to reach the database: no Query, no Exec, no access
+// to the pgx pool. So no query can run as someone left over from someone
+// else's request, or as anyone by accident.
 //
 // Pool connects as gray_app, never as the owner, and every statement is sent
 // in pgx's QueryExecModeExec: one round trip, no prepared statements,
@@ -43,7 +45,7 @@ import (
 )
 
 // Pool is the server's connection pool. Its only methods are WithUser,
-// WithNobody, Ping, Stats and Close.
+// WithNobody, WithAccount, WithOwner, Ping, Stats, Transactions and Close.
 type Pool struct {
 	pool *pgxpool.Pool
 	// begun counts the transactions begin has begun (Transactions).
@@ -251,7 +253,7 @@ func (p *Pool) WithUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx
 	if userID == uuid.Nil {
 		return errors.New("db: WithUser called with the nil UUID")
 	}
-	return p.begin(ctx, userID.String(), fn)
+	return p.begin(ctx, asking{user: userID.String()}, fn)
 }
 
 // WithNobody is WithUser with no current user, for the few things done
@@ -266,12 +268,44 @@ func (p *Pool) WithUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx
 // shares a session among clients, could be someone else's. Setting it is
 // also the same first statement WithUser sends.
 func (p *Pool) WithNobody(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return p.begin(ctx, "", fn)
+	return p.begin(ctx, asking{}, fn)
 }
 
-// begin is WithUser and WithNobody. It is the one place the pgx pool starts
-// a transaction; TestOnlyBeginTouchesThePool keeps it so.
-func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx) error) (err error) {
+// WithAccount is WithNobody acting as the identity account sub, which may
+// have no Gray user: app.current_account is sub, and the current user is
+// none. Only gray.account_access's policies read the account, and they let
+// it see and ask for its own access and nothing else. sub must be the
+// verified subject of the caller's token. The nil UUID is refused.
+func (p *Pool) WithAccount(ctx context.Context, sub uuid.UUID, fn func(tx pgx.Tx) error) error {
+	if sub == uuid.Nil {
+		return errors.New("db: WithAccount called with the nil UUID")
+	}
+	return p.begin(ctx, asking{account: sub.String()}, fn)
+}
+
+// WithOwner is WithAccount for an owner, one of OWNER_USER_IDS, which only
+// the caller can know: app.account_owner is set, and gray.account_access's
+// policies let it see and decide every account's access. Nothing else
+// reads it. sub must be the verified subject of an owner's token: the
+// caller decides that, and nothing but the routes of the owners' access
+// page calls this. The nil UUID is refused.
+func (p *Pool) WithOwner(ctx context.Context, sub uuid.UUID, fn func(tx pgx.Tx) error) error {
+	if sub == uuid.Nil {
+		return errors.New("db: WithOwner called with the nil UUID")
+	}
+	return p.begin(ctx, asking{account: sub.String(), owner: "on"}, fn)
+}
+
+// asking is who a transaction acts as: the three settings of its first
+// statement, each "" for none.
+type asking struct {
+	user, account, owner string
+}
+
+// begin is WithUser, WithNobody, WithAccount and WithOwner. It is the one
+// place the pgx pool starts a transaction; TestOnlyBeginTouchesThePool
+// keeps it so.
+func (p *Pool) begin(ctx context.Context, as asking, fn func(tx pgx.Tx) error) (err error) {
 	p.begun.Add(1)
 	// READ COMMITTED is named rather than assumed, so a different
 	// default_transaction_isolation on the role or database changes
@@ -304,7 +338,7 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 		}
 	}()
 
-	if _, err = tx.Exec(ctx, firstStatement, currentUser); err != nil {
+	if _, err = tx.Exec(ctx, firstStatement, as.user, as.account, as.owner); err != nil {
 		return fmt.Errorf("db: set the current user: %w", err)
 	}
 	guarded := &callbackTx{Tx: tx}
@@ -335,7 +369,9 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 // firstStatement starts every transaction, in one round trip. Each of its
 // settings is for the transaction only (set_config's third argument):
 //
-//   - It sets the current user.
+//   - It sets the current user, the current identity account and whether
+//     that account is an owner's, each "" for none: all three, every
+//     time, so that none is inherited from a session a pooler shares.
 //   - It resets the role to gray_app's own: a session-level SET ROLE that
 //     buggy code once left on the connection would otherwise carry into
 //     every later transaction on it. 'none' is the value SET ROLE NONE
@@ -360,7 +396,9 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 //
 // A statement or lock timeout ends the statement with SQLSTATE 57014 or
 // 55P03, both db.Timeout.
-const firstStatement = `SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), ` +
+const firstStatement = `SELECT set_config('app.current_user_id', $1, true), ` +
+	`set_config('app.current_account', $2, true), set_config('app.account_owner', $3, true), ` +
+	`set_config('role', 'none', true), ` +
 	`set_config('statement_timeout', '` + statementTimeout + `', true), ` +
 	`set_config('lock_timeout', '` + lockTimeout + `', true), ` +
 	`set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)`

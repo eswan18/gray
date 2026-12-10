@@ -30,6 +30,8 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 		return
 	}
 	ctx := r.Context()
+	// mapUser refuses an account without access (errNotInvited), which
+	// userNotFound answers 403.
 	userID, err := a.mapUser(ctx, claims.sub, claims.username, "")
 	if err != nil {
 		a.userNotFound(w, r, err, "auth: could not map a session to a Gray user", claims.sub)
@@ -38,8 +40,10 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Username: claims.username})))
 }
 
-// RenewSession installs any needed rotation without mapping the user or reading
-// a profile. A tab that waited for another tab to renew can already be current.
+// RenewSession installs any needed rotation without mapping the user, reading
+// a profile or deciding access, so it touches no database: a session without
+// access is renewed too. A tab that waited for another tab to renew can
+// already be current.
 func (a *Auth) RenewSession(w http.ResponseWriter, r *http.Request) {
 	if httpx.HasAuthorization(r) {
 		httpx.WriteError(w, r, httpx.Unauthorized(false))
@@ -57,8 +61,12 @@ func (a *Auth) RenewSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// browserClaims checks the cookies and allowlist before application work.
-// A zero subject and no error means the request is anonymous.
+// browserClaims checks the cookies before application work. It does not
+// decide whether the account may use Gray: a signed-in account without
+// access keeps its session, so that it can ask for access and, once
+// approved, carry on without signing in again (Applicant); mapUser decides,
+// for every route that needs a Gray user. A zero subject and no error means
+// the request is anonymous.
 func (a *Auth) browserClaims(w http.ResponseWriter, r *http.Request) (tokenClaims, error) {
 	ctx := r.Context()
 	token := a.cookieValue(r, cookieToken)
@@ -100,10 +108,6 @@ func (a *Auth) browserClaims(w http.ResponseWriter, r *http.Request) (tokenClaim
 			return tokenClaims{}, nil
 		}
 	}
-	if !a.allowed.allows(claims.sub) {
-		a.logs.log(ctx, slog.LevelInfo, "auth: refused a session not on the allowlist", "sub", claims.sub)
-		return tokenClaims{}, notInvited()
-	}
 	tag, _ := a.accountTag(claims.sub)
 	if tag != "" {
 		w.Header().Set(AccountHeader, tag)
@@ -134,10 +138,8 @@ func checkPageAccount(r *http.Request, tag string) error {
 //
 // The token is read here without verifying anything, because this decides
 // only whether to spend a call on identity, never whether anyone is signed
-// in. That includes one early exit: a readable token whose sub is off the
-// allowlist is not refreshed, since the request will be refused whatever
-// the refresh brings. The verified allowlist check after validation is the
-// one that decides; this one can only save a call.
+// in. A session without access is refreshed like any other: it stays
+// signed in, to ask for access and to be let in once approved.
 func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 	if a.cfg.IDPClientID == "" || a.cfg.IDPClientSecret == "" {
 		return false
@@ -148,9 +150,6 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 	payload, readable := unverifiedPayload(token)
 	if !readable {
 		return true
-	}
-	if sub, err := parseSub(payload["sub"]); err == nil && !a.allowed.allows(sub) {
-		return false
 	}
 	exp, ok := numericDate(payload["exp"])
 	return !ok || exp.Sub(a.now()) <= refreshBefore

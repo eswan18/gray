@@ -13,6 +13,7 @@ export const SCREENS = [
   "/filters/:id",
   "/task/:id",
   "/manage",
+  "/access",
   "/search",
   "*",
 ] as const;
@@ -24,6 +25,7 @@ const ONE: ReadonlyMap<string, Screen> = new Map([
   ["today", "/today"],
   ["upcoming", "/upcoming"],
   ["manage", "/manage"],
+  ["access", "/access"],
   ["search", "/search"],
 ]);
 

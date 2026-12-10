@@ -19,6 +19,9 @@ type User struct {
 	NewTaskOverdueMode string `json:"new_task_overdue_mode"`
 	// Today is the current date in Timezone, by the database's clock.
 	Today Date `json:"today"`
+	// Owner is whether the account is one of the server's owners
+	// (OWNER_USER_IDS), who decide in the web app who else may use Gray.
+	Owner bool `json:"owner"`
 }
 
 // UserPatch is PATCH /me: the four settings a user may change, each absent

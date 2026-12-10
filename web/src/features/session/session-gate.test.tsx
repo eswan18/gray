@@ -166,35 +166,90 @@ describe("signed out", () => {
 });
 
 describe("not allowed", () => {
-  it("shows the server's message for a 403 and never starts a sign-in", async () => {
+  it("asks for access for a 403 from /me, once, with a note, and never starts a sign-in", async () => {
     const user = userEvent.setup();
     answers(
       "get",
       "/api/v1/me",
       gray(403, "UNAUTHORIZED", "This account has not been invited to Gray yet"),
     );
+    answers("get", "/api/internal/access/mine", ok({ standing: "none" }));
+    const asked = answers("post", "/api/internal/access/mine", ok({ standing: "pending" }));
     const { assign } = gate();
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Not allowed" })).toBeVisible();
-    expect(screen.getByText("This account has not been invited to Gray yet")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ask to use Gray" })).toBeVisible();
     expect(screen.queryByText("The tasks")).toBeNull();
-    // Nothing on the page starts a sign-in, whatever is pressed: the one
-    // way out is Sign out, which goes home, where signing in is asked for.
-    const logouts = answers("post", "/api/v1/logout", () => new Response(null, { status: 204 }));
-    for (const button of screen.queryAllByRole("button")) await user.click(button);
-    await waitFor(() => expect(logouts).toHaveLength(1));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+    await user.type(
+      screen.getByRole("textbox", { name: "A note for the owner (optional)" }),
+      "It's Sam, from the gym.",
+    );
+    await user.click(screen.getByRole("button", { name: "Request access" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Your request is waiting" }),
+    ).toBeVisible();
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0].body)).toEqual({ note: "It's Sam, from the gym." });
+    expect(asked[0].headers.get("Content-Type")).toBe("application/json");
     for (const [url] of assign.mock.calls) expect(String(url)).not.toContain("/oauth/");
   });
 
-  it("offers Sign out, which signs out and clears the tab's drafts", async () => {
+  it("says why a request was not sent, and keeps the note", async () => {
+    const user = userEvent.setup();
+    answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not invited"));
+    answers("get", "/api/internal/access/mine", ok({ standing: "none" }));
+    answers(
+      "post",
+      "/api/internal/access/mine",
+      gray(400, "VALIDATION_ERROR", "The request is not valid.", {
+        fields: { note: ["must not contain control characters"] },
+      }),
+    );
+    gate();
+    const field = await screen.findByRole("textbox", { name: "A note for the owner (optional)" });
+    await user.type(field, "Hello");
+    await user.click(screen.getByRole("button", { name: "Request access" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The note must not contain control characters.",
+    );
+    expect(field).toHaveValue("Hello");
+  });
+
+  it("checks again while a request waits, and opens Gray once the account is let in", async () => {
+    const user = userEvent.setup();
+    answers(
+      "get",
+      "/api/v1/me",
+      gray(403, "UNAUTHORIZED", "Not invited"),
+      gray(403, "UNAUTHORIZED", "Not invited"),
+      ok(makeUser()),
+    );
+    answers(
+      "get",
+      "/api/internal/access/mine",
+      ok({ standing: "pending" }),
+      ok({ standing: "granted" }),
+    );
+    gate();
+    await user.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "You're in" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open Gray" }));
+    expect(await screen.findByText("The tasks")).toBeInTheDocument();
+  });
+
+  it("tells a declined account it is not invited, and offers Sign out, which clears the tab's drafts", async () => {
     const user = userEvent.setup();
     answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Removed from the list"));
+    answers("get", "/api/internal/access/mine", ok({ standing: "declined" }));
     const logouts = answers("post", "/api/v1/logout", () => new Response(null, { status: 204 }));
     writeDraft("quick-add", "half typed");
     const { assign } = gate();
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This account isn't invited" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
     expect(logouts).toHaveLength(1);
     expect(logouts[0].headers.get("Content-Type")).toBe("application/json");
@@ -218,13 +273,23 @@ describe("not allowed", () => {
 });
 
 describe("a refused sign-in", () => {
-  it("shows the not-invited page and takes the error out of the address", async () => {
+  it("asks for access once an account without it is signed in, and takes the error out of the address", async () => {
+    answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not invited"));
+    answers("get", "/api/internal/access/mine", ok({ standing: "none" }));
+    gate("/?error=not_invited");
+    expect(await screen.findByRole("heading", { level: 1, name: "Ask to use Gray" })).toBeVisible();
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(screen.getByRole("button", { name: "Request access" })).toBeVisible();
+  });
+
+  it("shows the not-invited page without a session, and takes the error out of the address", async () => {
     const user = userEvent.setup();
     answers("get", "/api/v1/me", gray(401, "UNAUTHORIZED", "Sign in to continue"));
+    answers("get", "/api/internal/access/mine", gray(401, "UNAUTHORIZED", "Sign in to continue"));
     const { assign } = gate("/?error=not_invited");
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "This account isn't invited" }),
+      await screen.findByRole("heading", { level: 1, name: "This account isn't invited" }),
     ).toBeVisible();
     expect(
       screen.getByText(
@@ -336,6 +401,7 @@ describe("accessibility", () => {
     },
     "the not-invited page": () => {
       answers("get", "/api/v1/me", gray(401, "UNAUTHORIZED", "Sign in"));
+      answers("get", "/api/internal/access/mine", gray(401, "UNAUTHORIZED", "Sign in"));
       return {
         url: "/?error=not_invited",
         ready: () => screen.findByRole("button", { name: "Sign in with another account" }),
@@ -348,9 +414,23 @@ describe("accessibility", () => {
         ready: () => screen.findByRole("button", { name: "Try again" }),
       };
     },
-    "not allowed": () => {
+    "asking for access": () => {
       answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not invited"));
-      return { url: "/", ready: () => screen.findByRole("heading", { name: "Not allowed" }) };
+      answers("get", "/api/internal/access/mine", ok({ standing: "none" }));
+      return { url: "/", ready: () => screen.findByRole("button", { name: "Request access" }) };
+    },
+    "a request waiting": () => {
+      answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not invited"));
+      answers("get", "/api/internal/access/mine", ok({ standing: "pending" }));
+      return { url: "/", ready: () => screen.findByRole("button", { name: "Check again" }) };
+    },
+    "a declined account": () => {
+      answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not invited"));
+      answers("get", "/api/internal/access/mine", ok({ standing: "declined" }));
+      return {
+        url: "/",
+        ready: () => screen.findByRole("heading", { name: "This account isn't invited" }),
+      };
     },
     "a server error": () => {
       answers("get", "/api/v1/me", gray(500, "UNKNOWN_ERROR", "x"));

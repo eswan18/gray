@@ -30,9 +30,10 @@ const (
 	feedbackPerDay       = 20
 	// maxKeys bounds each map of keys (people, fingerprints): past it,
 	// entries whose window has ended are pruned, and if none has, what
-	// asked is refused. People are signed-in accounts, which the sign-in
-	// allowlist bounds; whatever their number, each map holds at most
-	// maxKeys small entries, each gone a day after its first use.
+	// asked is refused. People are signed-in accounts, which the owners
+	// and the accounts they let in bound; whatever their number, each map
+	// holds at most maxKeys small entries, each gone a day after its first
+	// use.
 	maxKeys = 1024
 	// serverReserve is how much of the queue only server errors may fill:
 	// a burst of the browser's leaves room for them.

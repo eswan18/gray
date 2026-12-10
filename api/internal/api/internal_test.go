@@ -128,7 +128,7 @@ func TestRequestsHaveADeadline(t *testing.T) {
 
 	tdb := testdb.Fresh(t)
 	idp := idptest.New(t)
-	cfg := config.Config{AppBaseURL: "https://gray.test", Env: "test", AllowedUserIDs: []uuid.UUID{}}
+	cfg := config.Config{AppBaseURL: "https://gray.test", Env: "test", OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	pool, err := db.Open(context.Background(), tdb.AppURL)
 	require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
 
 	tdb := testdb.Fresh(t)
 	idp := idptest.New(t)
-	cfg := config.Config{AppBaseURL: "https://gray.test", Env: "test", AllowedUserIDs: []uuid.UUID{}}
+	cfg := config.Config{AppBaseURL: "https://gray.test", Env: "test", OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	pool, err := db.Open(context.Background(), tdb.AppURL)
 	require.NoError(t, err)

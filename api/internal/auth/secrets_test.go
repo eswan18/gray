@@ -211,9 +211,9 @@ func TestSignInLogsNoSecretOrEmail(t *testing.T) {
 	signIn("fay", failed, func() {
 		e.auth.cfg.IDPBaseURL = redirecting(t, http.StatusTemporaryRedirect, other.srv.URL+"/oauth/token")
 	}, func() { e.auth.cfg.IDPBaseURL = base })
-	allowed := e.auth.allowed
-	signIn("gus", "/?error=not_invited", func() { e.auth.allowed = newAllowlist([]uuid.UUID{uuid.New()}) },
-		func() { e.auth.allowed = allowed })
+	owners := e.auth.owners
+	signIn("gus", "/?error=not_invited", func() { e.auth.owners = newOwners([]uuid.UUID{uuid.New()}) },
+		func() { e.auth.owners = owners })
 	ensure := e.auth.ensure
 	signIn("hal", failed, func() {
 		e.auth.ensure = func(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {

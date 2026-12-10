@@ -305,7 +305,7 @@ func TestTablesHaveUpdatedAtTriggerAndForcedRLS(t *testing.T) {
 	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[table])
 	require.NoError(t, err)
 
-	want := []string{"comments", "filters", "labels", "project_members", "projects",
+	want := []string{"account_access", "comments", "filters", "labels", "project_members", "projects",
 		"task_events", "task_labels", "tasks", "users"}
 	require.Len(t, got, len(want))
 	for i, tbl := range got {

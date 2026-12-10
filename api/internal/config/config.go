@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -75,10 +76,14 @@ type Config struct {
 	// the client can start a sign-in. Empty means the CLI cannot sign in.
 	CLIClientID string
 
-	// AllowedUserIDs (ALLOWED_USER_IDS) are the identity user ids (sub)
-	// that may sign in, comma-separated, without repeats. Empty means anyone
-	// may; see SignInOpen.
-	AllowedUserIDs []uuid.UUID
+	// OwnerUserIDs (OWNER_USER_IDS) are the owners' identity user ids
+	// (sub), comma-separated, without repeats. An owner may always use
+	// Gray, and only an owner may decide who else may (the access page and
+	// its routes); anyone else needs an approved row in the database's
+	// gray.account_access. Empty means anyone identity knows may use Gray,
+	// and nobody is an owner (SignInOpen): for development, tests and
+	// previews. Production refuses to start with it empty.
+	OwnerUserIDs []uuid.UUID
 
 	// Env (ENV, default local) names the environment.
 	Env string
@@ -200,9 +205,14 @@ func Load(getenv func(string) string) (Config, error) {
 		problems = append(problems, "set SENTRY_DSN or SENTRY_DSN_FILE, not both")
 	}
 
-	ids, idProblems := allowedUserIDs(get("ALLOWED_USER_IDS"))
-	c.AllowedUserIDs = ids
+	ids, idProblems := userIDs("OWNER_USER_IDS", get("OWNER_USER_IDS"))
+	c.OwnerUserIDs = ids
 	problems = append(problems, idProblems...)
+	if c.Production && len(ids) == 0 && len(idProblems) == 0 {
+		// Empty would let anyone identity knows use production Gray.
+		problems = append(problems, "OWNER_USER_IDS is required when ENV is prod or production")
+	}
+	problems = append(problems, retiredAllowlist(get("ALLOWED_USER_IDS"), ids)...)
 
 	if raw := get("PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
@@ -364,12 +374,12 @@ func (c Config) MCPOffReason() string {
 	}
 }
 
-// allowedUserIDs parses ALLOWED_USER_IDS. Each entry must be a UUID in its
-// usual 36-character form, the form identity's sub takes, and not the nil
-// UUID. A repeated id is dropped, the first kept. A problem names the entry
-// by its position, never by its value, which could be anything pasted
-// there, an email address included.
-func allowedUserIDs(raw string) ([]uuid.UUID, []string) {
+// userIDs parses a list of identity user ids, the variable name. Each entry
+// must be a UUID in its usual 36-character form, the form identity's sub
+// takes, and not the nil UUID. A repeated id is dropped, the first kept. A
+// problem names the entry by its position, never by its value, which could
+// be anything pasted there, an email address included.
+func userIDs(name, raw string) ([]uuid.UUID, []string) {
 	ids := []uuid.UUID{}
 	if raw == "" {
 		return ids, nil
@@ -381,9 +391,9 @@ func allowedUserIDs(raw string) ([]uuid.UUID, []string) {
 		id, err := uuid.Parse(entry)
 		switch {
 		case err != nil || len(entry) != 36:
-			problems = append(problems, fmt.Sprintf("ALLOWED_USER_IDS entry %d is not a UUID", i+1))
+			problems = append(problems, fmt.Sprintf("%s entry %d is not a UUID", name, i+1))
 		case id == uuid.Nil:
-			problems = append(problems, fmt.Sprintf("ALLOWED_USER_IDS entry %d is the nil UUID", i+1))
+			problems = append(problems, fmt.Sprintf("%s entry %d is the nil UUID", name, i+1))
 		case !seen[id]:
 			seen[id] = true
 			ids = append(ids, id)
@@ -392,9 +402,35 @@ func allowedUserIDs(raw string) ([]uuid.UUID, []string) {
 	return ids, problems
 }
 
-// SignInOpen reports whether anyone identity knows may sign in: true when
-// ALLOWED_USER_IDS lists nobody. The server logs it at start-up.
-func (c Config) SignInOpen() bool { return len(c.AllowedUserIDs) == 0 }
+// retiredAllowlist checks ALLOWED_USER_IDS, the name OWNER_USER_IDS had
+// when its ids were the whole allowlist. This server never takes an id
+// from it. It is read only so that the release before, which reads that
+// name alone and with it empty lets anyone in, can keep running on the
+// same ConfigMap while a deploy or a rollback moves between the two: the
+// ConfigMap may still set it, but only to exactly the ids of
+// OWNER_USER_IDS, so that the two releases admit the same owners and the
+// old name can never be mistaken for a way to let someone in.
+func retiredAllowlist(raw string, owners []uuid.UUID) []string {
+	if raw == "" {
+		return nil
+	}
+	ids, problems := userIDs("ALLOWED_USER_IDS", raw)
+	if len(problems) > 0 {
+		return problems
+	}
+	same := len(ids) == len(owners)
+	for _, id := range ids {
+		same = same && slices.Contains(owners, id)
+	}
+	if !same {
+		return []string{"ALLOWED_USER_IDS is retired: unset it, or make it name exactly the ids OWNER_USER_IDS names"}
+	}
+	return nil
+}
+
+// SignInOpen reports whether anyone identity knows may use Gray: true when
+// OWNER_USER_IDS lists nobody. The server logs it at start-up.
+func (c Config) SignInOpen() bool { return len(c.OwnerUserIDs) == 0 }
 
 const redacted = "[redacted]"
 
@@ -409,8 +445,8 @@ func secret(v string) string {
 
 // String prints the configuration with its secrets redacted.
 func (c Config) String() string {
-	ids := make([]string, len(c.AllowedUserIDs))
-	for i, id := range c.AllowedUserIDs {
+	ids := make([]string, len(c.OwnerUserIDs))
+	for i, id := range c.OwnerUserIDs {
 		ids[i] = id.String()
 	}
 	quoteSecret := func(v string) string {
@@ -420,7 +456,7 @@ func (c Config) String() string {
 		return redacted
 	}
 	return fmt.Sprintf("config.Config{DatabaseURL:%s, IDPBaseURL:%q, IDPPublicURL:%q, IDPAudience:%q, "+
-		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, MCPResourceURL:%q, CLIClientID:%q, AllowedUserIDs:[%s], "+
+		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, MCPResourceURL:%q, CLIClientID:%q, OwnerUserIDs:[%s], "+
 		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, SentryDSNFile:%q, Port:%d, DatabaseMaxConns:%d, Production:%t}",
 		quoteSecret(c.DatabaseURL), c.IDPBaseURL, c.IDPPublicURL, c.IDPAudience,
 		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.MCPResourceURL, c.CLIClientID, strings.Join(ids, " "),
@@ -435,8 +471,8 @@ func (c Config) Format(f fmt.State, _ rune) {
 
 // LogValue logs the configuration with its secrets redacted.
 func (c Config) LogValue() slog.Value {
-	ids := make([]string, len(c.AllowedUserIDs))
-	for i, id := range c.AllowedUserIDs {
+	ids := make([]string, len(c.OwnerUserIDs))
+	for i, id := range c.OwnerUserIDs {
 		ids[i] = id.String()
 	}
 	return slog.GroupValue(
@@ -450,7 +486,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("api_resource_url", c.APIResourceURL),
 		slog.String("mcp_resource_url", c.MCPResourceURL),
 		slog.String("cli_client_id", c.CLIClientID),
-		slog.String("allowed_user_ids", strings.Join(ids, ",")),
+		slog.String("owner_user_ids", strings.Join(ids, ",")),
 		slog.String("env", c.Env),
 		slog.String("log_level", c.LogLevel),
 		slog.String("host", c.Host),

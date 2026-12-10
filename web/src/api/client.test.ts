@@ -108,6 +108,10 @@ describe("what every request carries", () => {
     ["deleteFilter", () => api.deleteFilter(TASK_ID), "DELETE", true],
     ["config", () => api.config(), "GET", true],
     ["sendFeedback", () => api.sendFeedback({ kind: "idea", message: "Dark mode" }), "POST", false],
+    ["ownAccess", () => api.ownAccess(), "GET", true],
+    ["requestAccess", () => api.requestAccess("It's me."), "POST", false],
+    ["accessList", () => api.accessList(), "GET", true],
+    ["decideAccess", () => api.decideAccess(TASK_ID, "approve"), "POST", false],
     [
       "reportError",
       () =>

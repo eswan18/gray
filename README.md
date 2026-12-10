@@ -169,7 +169,8 @@ error quotes a secret. There is no `.env` loading.
 | `API_RESOURCE_URL` | no | | The audience of bearer tokens (the CLI's). Without it bearer requests answer 503 |
 | `MCP_RESOURCE_URL` | no | | The MCP server's resource, `APP_BASE_URL` followed by `/mcp`, and the audience of the tokens `/mcp` accepts. Without it, malformed, or on another origin, `/mcp` answers 503 and the rest of the server runs |
 | `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
-| `ALLOWED_USER_IDS` | no | | Comma-separated identity user ids (`sub`) that may sign in; empty means anyone with an identity account |
+| `OWNER_USER_IDS` | in production | | Comma-separated identity user ids (`sub`) of Gray's owners, who may always use it and alone decide who else may (see "Who may use Gray"). Empty means anyone with an identity account may use Gray and nobody is an owner; with `ENV` `prod` or `production` the server refuses to start without one |
+| `ALLOWED_USER_IDS` | no | | The name `OWNER_USER_IDS` had. It lets no one in: set, it must name exactly the ids `OWNER_USER_IDS` names, or the server refuses to start |
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
@@ -301,6 +302,24 @@ lists, quotes, headings, tables and links, each line break kept as one.
 Raw HTML in it shows as its text, only `http` and `https` addresses
 become links, and no image is ever loaded.
 
+### Who may use Gray
+
+Identity lets anyone register, so an identity account alone does not let
+anyone into Gray. The owners (`OWNER_USER_IDS`) always may. Anyone else
+signs in, is told Gray is invite-only, and may ask its owners to let them
+in, once, with a note of up to 500 characters; they then see their
+request waiting whenever they come back, and get no Gray account (no
+projects, no tasks) until an owner approves. An owner is told of a new
+request as a "Report a problem" is told (Sentry user feedback: the
+account's identity username and user id, and the note), and decides it
+on the Access page, from the account menu: Approve, Decline, or, once
+approved, Revoke. A declined or revoked account is told only that it is
+not invited, and cannot ask again; an owner can still approve it. A
+decision takes effect at the account's next request, or within 30
+seconds if the server that answers it is not the one the owner used. The
+command line and the MCP server never ask for access: they need an
+account an owner has let in.
+
 An account that has never had a task is welcomed on the Overview
 ("Welcome to Gray Tasks!") with an example of typing tasks that plays
 under it, and lines to try in its own field, until its first task is
@@ -330,7 +349,7 @@ the tab's session storage only.
 ### What leaves your browser and the server
 
 Nothing, unless the server has a Sentry DSN (`SENTRY_DSN`). With one,
-two things go to the owner's Sentry project, always through Gray's own
+three things go to the owner's Sentry project, always through Gray's own
 server (the page never talks to Sentry, and loads nothing from it):
 
 - **A report you send** with "Report a problem" in the account menu, or
@@ -338,6 +357,9 @@ server (the page never talks to Sentry, and loads nothing from it):
   identity username (so that a reply can find you), which screen you were
   on (its kind, such as "a task", never its address), the app's version,
   and your browser's name and version.
+- **A request for access** (see "Who may use Gray"): the asking
+  account's identity username and user id and its note, sent to the
+  owners.
 - **Errors.** The server's own failures (by their kind and where in the
   code, never the request's data), and an error the web app meets in your
   browser: the error's name, the first line of its message with any

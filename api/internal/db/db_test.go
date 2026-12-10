@@ -556,3 +556,69 @@ func countLabels(t *testing.T, tdb *testdb.DB, name string) int {
 		`SELECT count(*) FROM gray.labels WHERE name = $1`, name).Scan(&n))
 	return n
 }
+
+// asking reads the identity account and owner flag a transaction acts as,
+// and its current user.
+func asking(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (account *string, owner bool, user *uuid.UUID, err error) {
+	err = q.QueryRow(ctx, `SELECT gray.current_account(), gray.current_account_is_owner(), gray.current_user_id()`).
+		Scan(&account, &owner, &user)
+	return account, owner, user, err
+}
+
+// WithAccount names an identity account and no user; WithOwner an account
+// that is an owner; WithUser and WithNobody neither. Each sets every one of
+// these for its transaction, so none inherits a session's value, and none
+// outlives its transaction.
+func TestEachWayOfAskingSetsWhoAsksAndNothingElse(t *testing.T) {
+	ctx := context.Background()
+	tdb := testdb.Fresh(t)
+	user := tdb.NewUser(t, "UTC")
+	raw, pool := oneConn(t, tdb)
+	sub := uuid.New()
+
+	// A session left as an owner's account and a user, which must never
+	// happen, is not inherited.
+	_, err := raw.Exec(ctx, `SELECT set_config('app.current_account', $1, false),
+		set_config('app.account_owner', 'on', false), set_config('app.current_user_id', $2, false)`,
+		uuid.NewString(), user.String())
+	require.NoError(t, err)
+
+	check := func(name string, wantAccount *string, wantOwner bool, wantUser *uuid.UUID) func(tx pgx.Tx) error {
+		return func(tx pgx.Tx) error {
+			account, owner, u, err := asking(ctx, tx)
+			require.NoError(t, err)
+			assert.Equal(t, wantAccount, account, name)
+			assert.Equal(t, wantOwner, owner, name)
+			assert.Equal(t, wantUser, u, name)
+			return nil
+		}
+	}
+	s := sub.String()
+	require.NoError(t, pool.WithAccount(ctx, sub, check("WithAccount", &s, false, nil)))
+	require.NoError(t, pool.WithOwner(ctx, sub, check("WithOwner", &s, true, nil)))
+	require.NoError(t, pool.WithUser(ctx, user, check("WithUser", nil, false, &user)))
+	require.NoError(t, pool.WithNobody(ctx, check("WithNobody", nil, false, nil)))
+
+	// After WithOwner, the connection is as the session left it.
+	require.NoError(t, pool.WithOwner(ctx, sub, func(pgx.Tx) error { return nil }))
+	_, err = raw.Exec(ctx, `SELECT set_config('app.current_account', '', false),
+		set_config('app.account_owner', '', false), set_config('app.current_user_id', '', false)`)
+	require.NoError(t, err)
+	require.NoError(t, pool.WithOwner(ctx, sub, func(pgx.Tx) error { return nil }))
+	account, owner, u, err := asking(ctx, raw)
+	require.NoError(t, err)
+	assert.Nil(t, account, "WithOwner's account outlived its transaction")
+	assert.False(t, owner, "WithOwner's flag outlived its transaction")
+	assert.Nil(t, u)
+}
+
+func TestWithAccountAndWithOwnerRefuseTheNilUUID(t *testing.T) {
+	pool := open(t, testdb.Fresh(t))
+	called := false
+	fn := func(pgx.Tx) error { called = true; return nil }
+	require.Error(t, pool.WithAccount(context.Background(), uuid.Nil, fn))
+	require.Error(t, pool.WithOwner(context.Background(), uuid.Nil, fn))
+	assert.False(t, called)
+}

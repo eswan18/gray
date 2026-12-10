@@ -713,7 +713,8 @@ func TestUsernameColumn(t *testing.T) {
 	require.NoError(t, err)
 	columns, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	assert.Equal(t, []string{"gray.users"}, columns)
+	assert.ElementsMatch(t, []string{"gray.users", "gray.account_access"}, columns,
+		"only users and the access an account asks for hold a username")
 	var signatures []string
 	rows, err = db.Owner.Query(ctx, `
 		SELECT pg_catalog.oidvectortypes(p.proargtypes) FROM pg_proc p

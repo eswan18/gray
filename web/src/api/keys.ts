@@ -8,6 +8,10 @@
  */
 export const keys = {
   me: ["me"] as const,
+  /** The signed-in account's own access (GET /api/internal/access/mine). */
+  ownAccess: ["access", "mine"] as const,
+  /** Every account's access, for an owner (GET /api/internal/access). */
+  access: ["access", "all"] as const,
   /** The server's public configuration (GET /api/v1/config), read once a page. */
   config: ["config"] as const,
   projects: ["projects"] as const,

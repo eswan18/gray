@@ -118,11 +118,12 @@ type setup struct {
 	ingest *reporttest.Ingest
 }
 
-// AllowOnly is ALLOWED_USER_IDS: only these identity user ids may sign in.
-func AllowOnly(subs ...string) Option {
+// Owners is OWNER_USER_IDS: these identity user ids are the owners, and
+// any other may use Gray only once an owner approves it.
+func Owners(subs ...string) Option {
 	return func(s *setup) {
 		for _, sub := range subs {
-			s.cfg.AllowedUserIDs = append(s.cfg.AllowedUserIDs, uuid.MustParse(sub))
+			s.cfg.OwnerUserIDs = append(s.cfg.OwnerUserIDs, uuid.MustParse(sub))
 		}
 	}
 }
@@ -164,7 +165,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 	idp.AuthorizationResponseIss = true
 
 	cfg := config.Config{AppBaseURL: srv.URL, Env: "test", LogLevel: "info", WebDist: dist,
-		DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
+		DatabaseMaxConns: config.DefaultDatabaseMaxConns, OwnerUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	set := setup{cfg: &cfg}
 	for _, opt := range opts {

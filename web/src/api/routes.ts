@@ -1,5 +1,8 @@
 import { send } from "@/api/client";
 import type {
+  AccessDecision,
+  AccessRequestCreate,
+  AccountAccess,
   Comment,
   ErrorReport,
   FeedbackCreate,
@@ -11,6 +14,7 @@ import type {
   LabelCreate,
   LabelPatch,
   MoveResult,
+  OwnAccess,
   Project,
   ProjectCreate,
   ProjectHome,
@@ -97,6 +101,38 @@ export const api = {
    */
   reportError: async (body: ErrorReport) =>
     send<void>({ method: "POST", path: "/api/internal/errors", body, kind: "once", empty: true }),
+  /**
+   * The signed-in account's own access, whether or not it may use Gray:
+   * the web app's own route, for a browser session only. The server
+   * answers it without making a Gray user.
+   */
+  ownAccess: async (signal?: AbortSignal) =>
+    send<OwnAccess>({ method: "GET", path: "/api/internal/access/mine", kind: "read", signal }),
+  /**
+   * Asks Gray's owners to let this account in. Asking again changes
+   * nothing, so it may be sent again.
+   */
+  requestAccess: async (note: string) =>
+    send<OwnAccess>({
+      method: "POST",
+      path: "/api/internal/access/mine",
+      body: (note.trim() === "" ? {} : { note }) satisfies AccessRequestCreate,
+      kind: "repeatable",
+    }),
+  /** Every account's access, the newest request first: an owner's alone. */
+  accessList: async (signal?: AbortSignal) =>
+    send<AccountAccess[]>({ method: "GET", path: "/api/internal/access", kind: "read", signal }),
+  /**
+   * An owner's decision on one account. The same decision again leaves
+   * the account as it is, so it may be sent again.
+   */
+  decideAccess: async (accessId: string, decision: "approve" | "decline" | "revoke") =>
+    send<AccountAccess>({
+      method: "POST",
+      path: `/api/internal/access/${id(accessId)}/decision`,
+      body: { decision } satisfies AccessDecision,
+      kind: "repeatable",
+    }),
   /**
    * The home screen's sections. The web app's own route, not
    * the public API: outside /api/v1, unstable, and called by nothing else.
