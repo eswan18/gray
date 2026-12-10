@@ -40,6 +40,14 @@ const weekly = {
   repeat_mode: "schedule",
   is_recurring: true,
 };
+// A week from 24 December is the 31st, a day some months lack.
+const card = {
+  ...weekly,
+  title: "Pay the card",
+  rrule: "FREQ=MONTHLY",
+  due_date: "2026-12-24",
+  display_due_date: "2026-12-24",
+};
 
 /**
  * The server: the panel's fake for t (its projects, labels, events and
@@ -133,6 +141,11 @@ async function choose(user: User, el: HTMLElement) {
   await user.keyboard("{Enter}");
 }
 
+async function openFullDue(user: User) {
+  await sub(user, "Due");
+  await choose(user, screen.getByRole("menuitem", { name: "More…" }));
+}
+
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -165,12 +178,13 @@ describe("the ⋮ (desktop)", () => {
     expect(items()).toEqual([
       "Open",
       "Complete",
-      "Due…Today",
+      "DueToday",
       "PriorityNone",
       "ProjectFinance",
       "LabelsNone",
       "Delete…",
     ]);
+    expect(item("Due")).toHaveAccessibleDescription("Today");
     expect(item("Priority")).toHaveAccessibleDescription("None");
     expect(more("Pay rent")).toHaveAttribute("aria-expanded", "true");
     // The row shows current while it is open.
@@ -452,10 +466,10 @@ describe("the items", () => {
     );
   });
 
-  it("Due… opens the panel's Due picker under the row, on the task's day", async () => {
+  it("More… in Due opens the panel's picker under the row, on the task's day", async () => {
     const s = await open();
     await s.user.click(more("Pay rent"));
-    await s.user.click(item(/^Due…/));
+    await openFullDue(s.user);
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
     await waitFor(() =>
       expect(within(due).getByRole("button", { name: "Thursday 3 December 2026" })).toHaveFocus(),
@@ -485,34 +499,66 @@ describe("the items", () => {
     await waitFor(() => expect(more("Pay rent")).toHaveFocus());
   });
 
-  it("Due…'s quick dates send at once, and No date clears it", async () => {
-    const s = await open();
-    await s.user.click(more("Pay rent"));
-    await s.user.click(item(/^Due…/));
-    const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
-    await s.user.click(within(due).getByRole("button", { name: /^Tomorrow/ }));
+  it("Due marks the current date, keeps its time when rescheduled and clears both with No date", async () => {
+    const s = await open({ ...rent, due_time: "09:30" });
+    const choices = async () => {
+      await s.user.click(more("Pay rent"));
+      return within(await sub(s.user, "Due"));
+    };
+    const first = await choices();
+    expect(first.getByRole("menuitemradio", { name: /^Today\b/ })).toBeChecked();
+    expect(first.getByRole("menuitemradio", { name: /^In a week\b/ })).not.toBeChecked();
+    await choose(s.user, first.getByRole("menuitemradio", { name: /^Today\b/ }));
+    await waitFor(() => expect(noMenu()).toBe(true));
+    expect(writes(s)).toEqual([]);
+
+    const second = await choices();
+    await choose(s.user, second.getByRole("menuitemradio", { name: /^Tomorrow\b/ }));
+    await waitFor(() => expect(noMenu()).toBe(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-04"}']));
-    await s.user.click(within(due).getByRole("button", { name: "No date" }));
+    expect(s.srv.task?.due_time).toBe("09:30");
+
+    const third = await choices();
+    expect(third.getByRole("menuitemradio", { name: /^Tomorrow\b/ })).toBeChecked();
+    await choose(s.user, screen.getByRole("menuitem", { name: "No date" }));
     await waitFor(() =>
       expect(writes(s)).toEqual([
         'PATCH {"due_date":"2026-12-04"}',
         'PATCH {"due_date":null,"due_time":null}',
       ]),
     );
+    await waitFor(() => expect(more("Pay rent")).toHaveFocus());
+    await choices();
+    expect(screen.queryByRole("menuitem", { name: "No date" })).toBeNull();
   });
 
-  it("Due…'s Repeats line says, as the CLI warns, when a date moves the repeat onto a day some months lack", async () => {
-    // A week from 24 December is the 31st, which February lacks.
-    const card = {
-      ...weekly,
-      title: "Pay the card",
-      rrule: "FREQ=MONTHLY",
-      due_date: "2026-12-24",
-      display_due_date: "2026-12-24",
-    };
-    const s = await open(card, { today: "2026-12-24" });
+  it("a direct date choice warns about skipped months once the server saves the new date", async () => {
+    const s = await open(card, { today: card.due_date });
+    await s.user.click(more(card.title));
+    const group = await sub(s.user, "Due");
+    const title = "Rescheduled “Pay the card”";
+    s.srv.hold("PATCH");
+    try {
+      await choose(s.user, within(group).getByRole("menuitemradio", { name: /^In a week\b/ }));
+      await waitFor(() => expect(noMenu()).toBe(true));
+      await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-31"}']));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(title)).toBeNull();
+    } finally {
+      s.srv.release("PATCH");
+    }
+    const notices = within(await screen.findByRole("region", { name: /^Notifications/ }));
+    expect(await notices.findByText(title)).toBeVisible();
+    expect(
+      notices.getByText("Repeats every month on the 31st (months without a 31st are skipped)"),
+    ).toBeVisible();
+  });
+
+  it("the full picker's Repeats line says when a date moves the repeat onto a day some months lack", async () => {
+    const s = await open(card, { today: card.due_date });
     await s.user.click(more("Pay the card"));
-    await s.user.click(item(/^Due…/));
+    await openFullDue(s.user);
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay the card”" });
     await s.user.click(within(due).getByRole("button", { name: /^In a week/ }));
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-31"}']));
@@ -525,10 +571,12 @@ describe("the items", () => {
     );
   });
 
-  it("Due… offers a repeating task no No date: it needs one", async () => {
+  it("Due offers a repeating task no No date: it needs one", async () => {
     const s = await open(weekly);
     await s.user.click(more("Water the garden"));
-    await s.user.click(item(/^Due…/));
+    await sub(s.user, "Due");
+    expect(screen.queryByRole("menuitem", { name: "No date" })).toBeNull();
+    await choose(s.user, screen.getByRole("menuitem", { name: "More…" }));
     const due = await screen.findByRole("dialog", { name: "Due date of “Water the garden”" });
     expect(within(due).queryByRole("button", { name: "No date" })).toBeNull();
     expect(within(due).getByRole("button", { name: /^Repeats: / })).toBeInTheDocument();
@@ -628,7 +676,7 @@ describe("on a phone", () => {
       "Close",
       "Open",
       "Complete",
-      "Due…Today",
+      "DueToday",
       "P1",
       "P2",
       "P3",
@@ -669,16 +717,56 @@ describe("on a phone", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
   });
 
-  it("Due… opens a sheet of its own, focus on the task's day", async () => {
+  it("Due expands in the actions sheet and a quick date saves and closes it", async () => {
     const s = await open(rent, { layout: "phone" });
     await hold("Pay rent");
-    await s.user.click(within(sheet()).getByRole("button", { name: /^Due…/ }));
-    const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
-    // A phone's sheet, drawn as every one is (SheetContent).
-    expectPhoneSheet(due);
-    await waitFor(() =>
-      expect(within(due).getByRole("button", { name: "Thursday 3 December 2026" })).toHaveFocus(),
+    const line = within(sheet()).getByRole("button", { name: "Due" });
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    await s.user.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    const choices = within(sheet()).getByRole("group", { name: "Due" });
+    expect(within(choices).getByRole("button", { name: /^Today\b/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
     );
+    await s.user.click(within(choices).getByRole("button", { name: /^In a week\b/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-10"}']));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+  });
+
+  it("More… opens the full date, repeat and ready editor in the phone sheet", async () => {
+    const s = await open({ ...weekly, ready_lead_days: 2 }, { layout: "phone" });
+    await hold(weekly.title);
+    await s.user.click(within(sheet()).getByRole("button", { name: "Due" }));
+    await s.user.click(within(sheet()).getByRole("button", { name: "More…" }));
+    const due = await screen.findByRole("dialog", { name: "Due date of “Water the garden”" });
+    expectPhoneSheet(due);
+    const editor = within(due);
+    const button = (name: string | RegExp) => editor.getByRole("button", { name });
+    await waitFor(() => expect(button("Thursday 3 December 2026")).toHaveFocus());
+    expect(editor.getByLabelText("Due time")).toBeVisible();
+
+    await s.user.click(button(/^Repeats: /));
+    const repeats = editor.getByRole("listbox", { name: "Repeats" });
+    expect(
+      within(repeats).getByRole("option", { name: "Every week", selected: true }),
+    ).toBeVisible();
+    await s.user.click(button("Back"));
+    expect(button(/^Repeats: /)).toHaveFocus();
+
+    await s.user.click(button(/^Ready: /));
+    const days = () => editor.getByRole("spinbutton", { name: "Days before due" });
+    expect(days()).toHaveValue(2);
+    await s.user.click(button("Back"));
+    expect(button(/^Ready: /)).toHaveFocus();
+    await s.user.click(button(/^Ready: /));
+    await s.user.clear(days());
+    await s.user.type(days(), "3");
+    await s.user.click(button("Save"));
+    await waitFor(() => expect(writes(s)).toEqual(['PATCH {"ready_lead_days":3}']));
+    expect(button(/^Ready: 3 days before,/)).toHaveFocus();
+    expect(editor.getByRole("grid", { name: "Due date, December 2026" })).toBeVisible();
   });
 
   it("Project and Labels open in place, read only then; the labels are the panel's own picker", async () => {

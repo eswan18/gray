@@ -17,10 +17,10 @@ import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { OverdueField } from "@/features/task/fields/overdue-field";
 import { ReadyField } from "@/features/task/fields/ready-field";
 import { RepeatEditor, RepeatField } from "@/features/task/fields/repeat-field";
+import { quickDates } from "@/features/task/pickers/due-dates";
 import {
   DueBody,
   FIELD_NAMES,
-  quickDates,
   ReadyBody,
   type FieldSend,
 } from "@/features/task/pickers/due-picker";

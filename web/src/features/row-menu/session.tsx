@@ -13,7 +13,7 @@ import { useMatch } from "react-router";
 import { isApiError } from "@/api/errors";
 import { useMe } from "@/api/hooks";
 import { useRefetchGate } from "@/api/refetch-gate";
-import type { Project, Task, TaskPatch, User } from "@/api/types.gen";
+import type { DateString, Project, Task, TaskPatch, User } from "@/api/types.gen";
 import { useComplete, useCompletionState } from "@/features/complete/use-complete";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { taskQuestion } from "@/features/manage/questions";
@@ -22,10 +22,12 @@ import { useLiveTask } from "@/features/row-menu/live-task";
 import { DesktopMenu } from "@/features/row-menu/menu-desktop";
 import { PhoneSheet } from "@/features/row-menu/menu-phone";
 import type { RowMenuStore, Session } from "@/features/row-menu/store";
+import { rescheduledToast } from "@/features/task/action-words";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { useLabelsChange, type Named } from "@/features/task/fields/labels-field";
 import { useMoveTask } from "@/features/task/fields/project-field";
 import { GONE_MESSAGE } from "@/features/task/open-task";
+import { chooseDueDate } from "@/features/task/pickers/due-dates";
 import { useTaskActionSends } from "@/features/task/task-actions";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
@@ -48,7 +50,7 @@ export type Box = { left: number; top: number; width: number; height: number };
 export type RowActions = {
   /** The task as the menu shows it. */
   task: Task;
-  me: User;
+  today: DateString;
   /** Being completed, unanswered: only Open is offered. */
   completing: boolean;
   /** Completed, or being completed: no edits are offered. */
@@ -62,7 +64,8 @@ export type RowActions = {
   complete(): void;
   reopen(): void;
   skip(): void;
-  due(): void;
+  chooseDate(date: DateString | null): void;
+  moreDates(): void;
   priority(value: number): void;
   project(to: Project): void;
   remove(): void;
@@ -227,13 +230,12 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
     },
     [gone, host],
   );
-  /** A change made with no field on screen (Priority): a refusal is a toast. */
-  const send = useCallback(
-    (patch: TaskPatch) => {
-      mutateAsync(patch).catch(refused);
-    },
-    [mutateAsync, refused],
-  );
+  const sendDate = (patch: TaskPatch) => {
+    mutateAsync(patch).then((saved) => {
+      const notice = rescheduledToast(saved);
+      if (notice) toast.show(notice);
+    }, refused);
+  };
 
   const move = useMoveTask(task, session.layout, returnRef, gone);
   const labels = useLabelsChange(
@@ -308,7 +310,7 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
   const closeMenu = () => setView((v) => (v === "menu" ? null : v));
   const actions: RowActions = {
     task,
-    me,
+    today: session.today,
     completing,
     done,
     skippable: sends.skippable,
@@ -330,12 +332,16 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
       sends.onSkip();
       closeMenu();
     },
-    due: () => {
+    chooseDate: (date) => {
+      chooseDueDate(task, date, sendDate);
+      closeMenu();
+    },
+    moreDates: () => {
       plan({ kind: "due" });
       closeMenu();
     },
     priority: (value) => {
-      if (value !== task.priority) send({ priority: value });
+      if (value !== task.priority) mutateAsync({ priority: value }).catch(refused);
       closeMenu();
     },
     project: (to) => {

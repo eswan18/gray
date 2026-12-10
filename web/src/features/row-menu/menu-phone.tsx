@@ -8,6 +8,7 @@ import type { RowActions } from "@/features/row-menu/session";
 import { Choices } from "@/features/task/fields/labels-field";
 import { PRIORITIES } from "@/features/task/fields/priority-field";
 import { messageOf } from "@/features/task/notices";
+import { canClearDueDate, quickDates } from "@/features/task/pickers/due-dates";
 import { dueText } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -119,7 +120,7 @@ export type PhoneSheetProps = {
  * “<title>”", rising from the bottom (not with reduced motion), in every
  * phone sheet's box (SheetContent), every target at least 44 px. Opened by a
  * finger held on the row. Its lines, in the desktop menu's order: Open,
- * Complete, Reopen, Skip this one, Due…; then Priority (its four choices
+ * Complete, Reopen, Skip this one, Due (quick dates and More…); then Priority (its four choices
  * in a row), Project and Labels (each a section that opens in place, read
  * only then: the projects as choices, the labels as the panel's own
  * picker, "New label…" with it), and Delete…. Focus starts on its first
@@ -171,12 +172,14 @@ function ActionsSheet({
   const { task, done, completing } = actions;
   const ids = {
     due: useId(),
+    dates: useId(),
     priority: useId(),
     project: useId(),
     projects: useId(),
     labels: useId(),
     labelList: useId(),
   };
+  const [datesOpen, setDatesOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   return (
@@ -212,9 +215,38 @@ function ActionsSheet({
         {!done && actions.skippable ? <Line onClick={actions.skip}>Skip this one</Line> : null}
         {!done ? (
           <>
-            <Line onClick={actions.due} value={dueText(task, actions.me.today)} valueId={ids.due}>
-              Due…
+            <Line
+              onClick={() => setDatesOpen((o) => !o)}
+              value={dueText(task, actions.today)}
+              valueId={ids.due}
+              expanded={datesOpen}
+              controls={ids.dates}
+            >
+              Due
             </Line>
+            <div id={ids.dates} hidden={!datesOpen} className="px-4 pb-2">
+              {datesOpen ? (
+                <div role="group" aria-label="Due" className="flex flex-wrap gap-1.5">
+                  {quickDates(actions.today).map(({ date, label }) => (
+                    <Choice
+                      key={date}
+                      pressed={date === task.due_date}
+                      onClick={() => actions.chooseDate(date)}
+                    >
+                      {label}
+                    </Choice>
+                  ))}
+                  {canClearDueDate(task) ? (
+                    <Button variant="ghost" size="phone" onClick={() => actions.chooseDate(null)}>
+                      No date
+                    </Button>
+                  ) : null}
+                  <Button variant="plain" size="phone" onClick={actions.moreDates}>
+                    More…
+                  </Button>
+                </div>
+              ) : null}
+            </div>
             <div className="flex items-center gap-3 px-4 py-2">
               <span id={ids.priority} className="shrink-0">
                 Priority

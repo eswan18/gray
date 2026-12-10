@@ -278,9 +278,9 @@ labels and saved filters are created, renamed and deleted (a project's
 own screen renames and deletes it from its ⋮, a saved filter's edits and
 deletes it, and a search's clause can be saved as a filter); completion
 with undo; a task panel that edits every field, with comments; a menu of
-quick actions on every task row (complete, skip, the due date and its
-repeat, priority, project, labels, delete), from the row's ⋮, a
-right-click, the `.` key, or a finger held on the row on a phone; a task
+quick actions on every task row (complete, skip, quick due dates or the
+full date and repeat picker, priority, project, labels, delete), from the
+row's ⋮, a right-click, the `.` key, or a finger held on the row on a phone; a task
 opened over the list it came from; search by title or by a raw `WHERE` clause, narrowed to a project
 from that project's "Show all"; light and dark themes; keyboard
 shortcuts on desktop (`?` lists them); and a phone layout that installs
