@@ -33,7 +33,7 @@ type BrowserError struct {
 // Screens are the web app's route patterns, the only values of a screen
 // tag; any other is "other". The web app's lib/screen.ts has the same
 // list.
-var Screens = []string{"/", "/today", "/upcoming", "/projects/:id", "/filters/:id", "/task/:id", "/manage", "/search", "*"}
+var Screens = []string{"/", "/today", "/upcoming", "/projects/:id", "/filters/:id", "/task/:id", "/manage", "/access", "/search", "*"}
 
 func screenOf(s string) string {
 	for _, known := range Screens {

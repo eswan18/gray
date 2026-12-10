@@ -1,15 +1,17 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { isApiError } from "@/api/errors";
 import { useMe } from "@/api/hooks";
+import { keys } from "@/api/keys";
 import { onSignedOut } from "@/api/session";
+import { AccessRequest } from "@/features/session/access-request";
 import { ProblemScreen } from "@/features/session/problem-screen";
 import { ScreenFrame } from "@/features/session/screen-frame";
 import { SignInRefused, type Refusal } from "@/features/session/sign-in-refused";
 import { SessionPendingContext } from "@/features/session/session-pending";
 import { SignInScreen } from "@/features/session/sign-in-screen";
-import { useSignOut } from "@/features/session/sign-out";
 import { claimDrafts } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { pageTag, wipeSnapshot } from "@/lib/snapshot";
@@ -29,9 +31,12 @@ function refusalIn(location: { pathname: string; search: string }): Refusal | nu
  *
  *   <SessionGate><Header … /><main>…</main></SessionGate>
  *
- *   - /?error=not_invited or /?error=sign_in_failed, where a refused
- *     sign-in comes back: that refusal's page, whatever /me says; the error
- *     is then taken out of the address without a reload.
+ *   - /?error=sign_in_failed, where a failed sign-in comes back: its page,
+ *     whatever /me says; /?error=not_invited, where the sign-in of an
+ *     account that may not use Gray comes back, signed in: the access
+ *     request's screen (access-request.tsx), until it says the account is
+ *     let in. Either error is then taken out of the address without a
+ *     reload.
  *   - With the Overview's snapshot painted (lib/snapshot.ts), GET /me's
  *     answer is the snapshot's from the first render, so the app shows at
  *     once, and the answer's own read replaces it.
@@ -44,10 +49,11 @@ function refusalIn(location: { pathname: string; search: string }): Refusal | nu
  *     client's signal): the sign-in screen. The screens it replaces keep
  *     their unsent text in drafts (lib/drafts.ts), so nothing typed is
  *     lost across the trip to sign in.
- *   - Not allowed (a 403 from /me): the snapshot removed, the server's
- *     message, nothing that signs in, and Sign out, the way to another account (an account taken
- *     off the allowlist). A 403 from any other request is that request's
- *     own toast.
+ *   - Not allowed (a 403 from /me: an account that may not use Gray, or
+ *     no longer may): the snapshot removed, and the access request's
+ *     screen, which offers nothing that signs in, and Sign out, the way to
+ *     another account. A 403 from any other request is that request's own
+ *     toast.
  *   - No usable answer from /me: what went wrong, and "Try again". Once /me
  *     has answered, a later failure to refresh it leaves the app showing.
  */
@@ -55,7 +61,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const me = useMe();
-  const signOut = useSignOut();
+  const qc = useQueryClient();
   const [signedOut, setSignedOut] = useState(false);
   // Read once: the page's tag does not change for its life.
   const [tagged] = useState(() => pageTag() !== "");
@@ -84,12 +90,15 @@ export function SessionGate({ children }: { children: ReactNode }) {
     if (forbidden) wipeSnapshot();
   }, [forbidden]);
 
-  if (refused) return <SignInRefused reason={refused} />;
+  const admitted = () => {
+    setRefused(null);
+    void qc.invalidateQueries({ queryKey: keys.me });
+  };
+  if (refused === "sign_in_failed") return <SignInRefused reason={refused} />;
+  if (refused === "not_invited") return <AccessRequest onAdmitted={admitted} />;
 
   if (signedOut || (isApiError(err) && err.kind === "signed-out")) return <SignInScreen />;
-  if (forbidden) {
-    return <ProblemScreen heading="Not allowed" message={err.message} onSignOut={signOut} />;
-  }
+  if (forbidden) return <AccessRequest onAdmitted={admitted} />;
   if (me.data) {
     // Before the screens render and read their drafts: the drafts are
     // this user's, and any other account's in this tab go (lib/drafts.ts).

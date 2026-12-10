@@ -5,6 +5,7 @@ import { NotFound } from "@/features/shell/not-found";
 import { RouteError } from "@/features/shell/route-error";
 import { Shell } from "@/features/shell/shell";
 import {
+  loadAccessScreen,
   loadFilterScreen,
   loadManageScreen,
   loadProjectScreen,
@@ -59,6 +60,13 @@ export const routes: RouteObject[] = [
         path: "manage",
         lazy: async () => ({ Component: await loadManageScreen() }),
         hydrateFallbackElement: <ScreenPending title="Manage" />,
+      },
+      // An owner's Access, reached from the account menu; the server
+      // refuses anyone else.
+      {
+        path: "access",
+        lazy: async () => ({ Component: await loadAccessScreen() }),
+        hydrateFallbackElement: <ScreenPending title="Access" />,
       },
       // The search screen, a chunk of its own loaded when first needed
       // (slots/search.tsx); on a first load at /search, its heading

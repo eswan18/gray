@@ -15,8 +15,15 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 ## Signing in
 
 - The sign-in screen: button "Sign in".
-- `/?error=not_invited`: heading "This account isn't invited", button
-  "Sign in with another account".
+- `/?error=not_invited`, or a 403 from `GET /me`: an account that may
+  not use Gray, signed in. With no request: heading "Ask to use Gray",
+  the field "A note for the owner (optional)", buttons "Request access"
+  and "Sign out"; a request not sent says why in a `role="alert"`. A
+  request waiting: heading "Your request is waiting", buttons "Check
+  again" and "Sign out". Declined or revoked: heading "This account isn't
+  invited", button "Sign out". Let in since: heading "You're in", button
+  "Open Gray". Without a session: heading "This account isn't invited",
+  button "Sign in with another account".
 - `/?error=sign_in_failed`: heading "Signing in didn't work", button
   "Try again".
 
@@ -31,7 +38,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   tasks on this device for faster opening" (checked by default; the
   menu stays open when it is pressed), "Show the introduction", "Report
   a problem…" (only while the server passes reports on; in a group of
-  its own) and "Sign out".
+  its own), "Access" (only for an owner; in a group of its own) and
+  "Sign out".
 - The header's updating mark, beside the wordmark (on a phone after the
   screen's name): a `status`, empty but while the Overview on show is its
   snapshot, not yet read, when it says "Updating your tasks" (shown
@@ -587,6 +595,19 @@ Every row's, wherever rows are.
   every task that has it. The tasks stay. …") with "Delete label";
   `Delete the filter “<name>”?` ("Your tasks are not changed. …") with
   "Delete filter".
+
+
+## Access
+
+- At `/access`, an owner's page: heading "Access"; one `role="status"`
+  line saying what was just done ("Let in “<name>”.", "Declined
+  “<name>”.", "Revoked access for “<name>”.") or why not (`“<name>” was
+  not changed: <why>`); the regions "Requests", "Let in" and "Turned
+  away", each with a row per account, named by its username or "An
+  account with no username", and its buttons: `Approve “<name>”` and
+  `Decline “<name>”` in Requests, `Revoke “<name>”` in Let in, `Approve
+  “<name>”` in Turned away. Anyone else: the heading and "Only Gray's
+  owners see who may use it."
 
 ## The keyboard
 

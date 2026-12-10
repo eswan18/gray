@@ -41,7 +41,9 @@ function isThemeChoice(v: string): v is ThemeChoice {
  * faster opening" (the Overview's snapshot, lib/snapshot.ts: on by
  * default, this device's, and turning it off removes what is kept at
  * once), "Show the introduction", "Report a problem…" (FeedbackDialog;
- * only while the server's config says it passes reports on) and Sign out.
+ * only while the server's config says it passes reports on), "Access"
+ * (the owners' page at /access, who may use Gray; only for an owner, as
+ * /me says, and the server refuses anyone else) and Sign out.
  * The username may be an email address: it is shown only inside the
  * open menu, never in the button, a label or a title.
  *
@@ -197,6 +199,14 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
             <>
               <DropdownMenu.Item className={item} onSelect={() => (reportNext.current = true)}>
                 Report a problem…
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="my-1 h-px bg-line" />
+            </>
+          ) : null}
+          {me.owner ? (
+            <>
+              <DropdownMenu.Item className={item} onSelect={() => void navigate("/access")}>
+                Access
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-line" />
             </>

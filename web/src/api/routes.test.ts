@@ -121,6 +121,46 @@ const rows: Row[] = [
     kind: "once",
   },
   {
+    name: "ownAccess",
+    call: () => api.ownAccess(),
+    method: "GET",
+    path: "/api/internal/access/mine",
+    kind: "read",
+  },
+  // Asking again changes nothing, so a request may be sent again; a blank
+  // note is none.
+  {
+    name: "requestAccess",
+    call: () => api.requestAccess("It's me."),
+    method: "POST",
+    path: "/api/internal/access/mine",
+    body: { note: "It's me." },
+    kind: "repeatable",
+  },
+  {
+    name: "requestAccess",
+    call: () => api.requestAccess("  "),
+    method: "POST",
+    path: "/api/internal/access/mine",
+    body: {},
+    kind: "repeatable",
+  },
+  {
+    name: "accessList",
+    call: () => api.accessList(),
+    method: "GET",
+    path: "/api/internal/access",
+    kind: "read",
+  },
+  {
+    name: "decideAccess",
+    call: () => api.decideAccess(ID, "approve"),
+    method: "POST",
+    path: `/api/internal/access/${ID}/decision`,
+    body: { decision: "approve" },
+    kind: "repeatable",
+  },
+  {
     name: "projects",
     call: () => api.projects(),
     method: "GET",

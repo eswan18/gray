@@ -202,11 +202,12 @@ describe("with a snapshot", () => {
 
   it("removes the snapshot on /me's 403", async () => {
     answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Not on the list."));
+    answers("get", "/api/internal/access/mine", ok({ standing: "none" }));
     answers("get", "/api/internal/home", ok(overview(fresh)));
     answers("get", "/api/v1/projects", ok([]));
     answers("get", "/api/v1/filters", ok([]));
     open();
-    await screen.findByRole("heading", { name: "Not allowed" });
+    await screen.findByRole("heading", { name: "Ask to use Gray" });
     await waitFor(() => expect(window.localStorage.getItem(SNAPSHOT_KEY)).toBeNull());
   });
 

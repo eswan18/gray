@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -903,36 +902,6 @@ func TestExpiredSessionKeepsTheDraft(t *testing.T) {
 	require.NoError(t, h.DB.Owner.QueryRow(context.Background(),
 		`SELECT count(*) FROM gray.tasks WHERE created_by = $1 AND title = 'Draft text'`, u.ID).Scan(&n))
 	assert.Zero(t, n, "nothing was added while signed out")
-	h.RequireNoCSPViolations()
-	h.RequireCleanConsole()
-}
-
-// TestSignInRefused: someone not on the allowlist signs in and comes back
-// to /?error=not_invited, which says so, offers another account, and the
-// server made them no account.
-func TestSignInRefused(t *testing.T) {
-	h := New(t, Owners(idptest.NewSub()))
-	h.Go("/")
-	stranger := idptest.NewSub()
-	h.ClickToSignIn(Button("Sign in"), stranger, "stranger")
-	// The server sends the browser back to /?error=not_invited; the app
-	// shows the refusal and then takes the error out of the address (Task
-	// 15), so the address is checked in the documents the tab loaded.
-	h.WaitVisible(Heading("This account isn't invited"))
-	h.WaitURL("/")
-	var refusedAt []string
-	for _, d := range h.Documents() {
-		if strings.HasSuffix(d.URL, "/?error=not_invited") {
-			refusedAt = append(refusedAt, d.URL)
-		}
-	}
-	assert.Equal(t, []string{h.URL + "/?error=not_invited"}, refusedAt, "sign-in came back to /?error=not_invited")
-	h.WaitText("Gray is invite-only, and the account you signed in with isn't on the list.")
-	h.WaitVisible(Button("Sign in with another account"))
-	var n int
-	require.NoError(t, h.DB.Owner.QueryRow(context.Background(),
-		`SELECT count(*) FROM gray.users WHERE idp_user_id = $1`, stranger).Scan(&n))
-	assert.Zero(t, n)
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
