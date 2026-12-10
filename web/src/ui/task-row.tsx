@@ -74,9 +74,9 @@ export interface TaskRowProps {
  * project share what the line leaves them, the title first, and the
  * description has what is left beside and under the title. On a phone
  * the title, with a mark when the task has a description, across the
- * whole row beside a 44 px checkbox, over a line of the project and the
- * repeat mark, with the priority's pill and the due cell at that line's
- * end (PhoneMeta). The title is the link to the
+ * whole row beside a 44 px checkbox, over a line of the project, with the
+ * priority's pill, the repeat mark and the due cell at that line's end
+ * (PhoneMeta). The title is the link to the
  * task, by its whole id, and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -263,10 +263,11 @@ export function TaskRow({
                       />
                     ) : null}
                   </div>
-                  <PhoneMeta task={task} meta={meta}>
-                    <PriorityBadge priority={task.priority} />
-                    <Due task={task} today={today} withinDay={withinDay} className="" />
-                  </PhoneMeta>
+                  <PhoneMeta
+                    task={task}
+                    meta={meta}
+                    due={<Due task={task} today={today} withinDay={withinDay} className="" />}
+                  />
                 </div>
               </>
             ) : (
@@ -425,25 +426,22 @@ function MetaCell({
 
 /**
  * The phone's second line, under the title: the project (or, in the
- * labels variant, the labels), then the repeat mark, and at the line's
- * end the priority's pill and the due cell (children), whole, so that the
- * title above has the row's width and every row's date ends at one edge.
- * The project is what is cut when the line is short. The line is a pill's
- * height, its words centred on the pills, so that with the title's line
- * it fits the row's 60 px.
+ * labels variant, the labels), and at the line's end the priority's pill,
+ * then the repeat mark beside the due cell (due), whole, so that the title
+ * above has the row's width and every row's date ends at one edge. They
+ * are read in the order they are drawn. The project is what is cut when
+ * the line is short. The line is a pill's height, its words centred on the
+ * pills, so that with the title's line it fits the row's 60 px.
  */
 function PhoneMeta({
   task,
   meta,
-  children,
+  due,
 }: {
   task: Task;
   meta: "project" | "labels";
-  children: ReactNode;
+  due: ReactNode;
 }) {
-  const repeat = task.is_recurring ? (
-    <Repeat role="img" aria-label="Repeats" size={12} className="ml-1.5 shrink-0" />
-  ) : null;
   return (
     <span className="flex min-h-[22px] min-w-0 items-center text-[13px] text-muted">
       {meta === "labels" ? (
@@ -455,8 +453,15 @@ function PhoneMeta({
           {task.project_name}
         </span>
       )}
-      {repeat}
-      <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">{children}</span>
+      <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
+        <PriorityBadge priority={task.priority} />
+        <span className="flex items-center gap-1.5">
+          {task.is_recurring ? (
+            <Repeat role="img" aria-label="Repeats" size={12} className="shrink-0" />
+          ) : null}
+          {due}
+        </span>
+      </span>
     </span>
   );
 }

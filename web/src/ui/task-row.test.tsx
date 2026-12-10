@@ -233,7 +233,7 @@ describe("on desktop", () => {
 });
 
 describe("on a phone", () => {
-  it("is two lines: the title over project, repeat, priority and date, with a 44 px checkbox", () => {
+  it("is two lines: the title over project, priority, repeat and date, with a 44 px checkbox", () => {
     const t = rent();
     const { li } = row(t, "phone");
     const check = within(li).getByRole("checkbox", { name: "Complete “Pay rent”" });
@@ -242,22 +242,27 @@ describe("on a phone", () => {
     const link = within(li).getByRole("link", { name: "Pay rent" });
     expect(link).toHaveAttribute("href", "/task/" + t.id);
 
-    // The title alone on its line; under it the project, with the repeat
-    // mark after it, and the priority's pill and the date at that line's
-    // end, which take what they need from the project.
+    // The title alone on its line; under it the project, and at that
+    // line's end the priority's pill, then the repeat mark beside the
+    // date, which take what they need from the project. Read in the order
+    // drawn.
     expect(link.parentElement!.children).toHaveLength(1);
     const project = screen.getByText("Finance");
     expect(project).toHaveClass("truncate");
     const meta = project.parentElement!;
     expect(meta).toHaveClass("text-muted");
     expect(link.parentElement!.nextElementSibling).toBe(meta);
-    expect(within(meta).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
     const due = li.querySelector("time")!;
     expect(due).toHaveTextContent(/^Fri 18 Dec$/);
     expect(meta).toContainElement(due);
-    expect(due.parentElement).toHaveClass("ml-auto", "shrink-0");
+    const repeat = within(meta).getByRole("img", { name: "Repeats" });
+    expect(repeat.nextElementSibling).toBe(due);
+    expect(repeat.parentElement).toHaveClass("items-center", "gap-1.5");
+    const end = repeat.parentElement!.parentElement!;
+    expect(end).toHaveClass("ml-auto", "shrink-0");
     const badge = within(li).getByText("P1");
-    expect(badge.parentElement!.nextElementSibling).toBe(due);
+    expect(badge.parentElement!.nextElementSibling).toBe(repeat.parentElement);
+    expect(project.nextElementSibling).toBe(end);
     expect(within(li).getByText("Priority 1")).toBeInTheDocument();
     expect(line(li)).toHaveClass("min-h-[60px]");
   });

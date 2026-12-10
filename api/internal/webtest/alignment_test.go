@@ -90,9 +90,10 @@ func (tab *Tab) span(e El, text string) Span {
 // project, every project ends at one edge, the due column and the ⋮ line up
 // down the list, and nothing leaves the row. On a phone the title has the
 // row's width beside the checkbox, and under it, from its edge, lies the
-// project's line, which ends in the priority and the date, whole, centred
-// on the project's words, every date ending at one edge: the project is
-// what is cut, and the row stays 60 px tall.
+// project's line, which ends in the priority, the repeat mark and the
+// date, whole, centred on the project's words, every date ending at one
+// edge, the repeat mark just before it: the project is what is cut, and
+// the row stays 60 px tall.
 func TestARowsColumnsShareItsLine(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("columns")
@@ -192,6 +193,12 @@ func TestARowsColumnsShareItsLine(t *testing.T) {
 		assert.InDelta(t, middle(words), middle(due), 1, "%s: the date is centred on the project's words", what)
 		assert.InDelta(t, middle(words), middle(pillBox), 1, "%s: the priority is centred on the project's words", what)
 		assert.LessOrEqual(t, priority.Right, due.X, "%s: the priority comes before the date", what)
+		if i%2 == 0 {
+			repeat := h.Box(Role("image", "Repeats").Within(Row(r.title)))
+			assert.LessOrEqual(t, priority.Right, repeat.X, "%s: the repeat mark comes after the priority", what)
+			assert.InDelta(t, 6, due.X-(repeat.X+repeat.Width), 0.5, "%s: the repeat mark lies just before the date", what)
+			assert.InDelta(t, middle(due), middle(repeat), 1, "%s: the repeat mark is centred on the date", what)
+		}
 		assert.LessOrEqual(t, project.Right, priority.Left, "%s: the project's line stops before the priority", what)
 		assert.Equal(t, project.Text > project.Width+0.5, project.cut(), "%s", what)
 		var height float64
