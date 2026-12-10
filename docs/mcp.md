@@ -58,11 +58,15 @@ it works nowhere else in Gray, and the CLI's and the browser's tokens do
 not work on it. Its scopes are `gray:read`, for the six read tools, and
 `gray:write`, for the rest; neither implies the other. A connection
 allowed to read only is refused every change, and a client of the newest
-protocol is asked to step up. Only the people `ALLOWED_USER_IDS` lists
-may use it, as everywhere. Revoking an assistant's access on identity's
-"connected apps" page takes effect when its access token expires, within
-the hour; removing a person from `ALLOWED_USER_IDS` locks them out at
-their next request.
+protocol is asked to step up. Only Gray's owners and the accounts an
+owner has let in may use it, as everywhere (README, "Who may use Gray");
+anyone else's assistant may connect and list the tools, which touches no
+database, but every tool it calls fails, saying the account has not been
+invited, and no Gray account is made for it. Revoking an assistant's
+access on identity's "connected apps" page takes effect when its access
+token expires, within the hour; an owner revoking a person's access on
+the Access page locks them out at their next tool call, or within 30
+seconds if another server answers it.
 
 ## Limits
 

@@ -54,7 +54,9 @@ as a change to who can do what.
   reach the statement. `list_tasks` takes its filter turn inside
   `ops.ListTasks`, as every list does.
 - **Nothing but a tool call touches the database.** The MCP gate
-  (`auth.MCPGate`) checks the token and the allowlist with none;
+  (`auth.MCPGate`) checks the token with none, and leaves whether the
+  account may use Gray to the tool call's lookup (`auth.MCPUser`), which
+  refuses it with the not-invited message;
   `initialize`, `tools/list`, `ping`, notifications, the metadata, `GET
   /mcp` and every refusal open no transaction
   (`TestNothingButAToolCallTouchesTheDatabase`, by `db.Pool.Transactions`),

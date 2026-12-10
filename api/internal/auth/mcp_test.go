@@ -319,8 +319,8 @@ func TestMCPGateNeverSignsInByCookie(t *testing.T) {
 	}
 }
 
-// MCPUser looks the caller up as every path does: a new allow-listed
-// person gets a user, in UTC since an MCP client sends no time zone, with
+// MCPUser looks the caller up as every path does: a new person who may
+// use Gray gets a user, in UTC since an MCP client sends no time zone, with
 // their personal project; the same id comes from the cache after, with no
 // further lookup.
 func TestMCPUserCreatesANewUserInUTC(t *testing.T) {

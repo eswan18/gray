@@ -89,6 +89,8 @@ root `CLAUDE.md`, "Commands". Besides them:
   `tasks.project_id` (moving a task is an edit; `ON UPDATE CASCADE`
   carries it to the task's rows). `users.username` is granted for
   sign-in, which stores it; no request may set it (`wire.UserPatch`).
+  `account_access` grants only its decision (`standing`, `grant_reason`,
+  `decided_at`): never whose row it is, its username or its note.
 - `gray_app`'s `INSERT` grants are per column too. `id`, `created_at`,
   `updated_at`, `deleted_at` and `task_events.occurred_at` are never
   granted, so a server bug cannot choose a row's id (which could collide
@@ -150,6 +152,25 @@ root `CLAUDE.md`, "Commands". Besides them:
   which returns `NULL` when it is missing or not a uuid, so every policy
   fails closed. Never set it, or any other setting, for a whole session:
   Neon's pooler shares one session among many clients.
+- A transaction acts as one of four, chosen by how `internal/db` opens it,
+  and its first statement sets the settings for that one and empties the
+  rest (`TestEachWayOfAskingSetsWhoAsksAndNothingElse`): `WithUser` (a
+  Gray user, `app.current_user_id`), `WithNobody`, `WithAccount` (an
+  identity account that may have no Gray user, `app.current_account`,
+  read through `gray.current_account()`) and `WithOwner` (an owner's
+  account, `app.current_account` and `app.account_owner`, read through
+  `gray.current_account_is_owner()`). Each function returns `NULL` or
+  false for a missing or malformed setting. `gray.account_access`, who
+  besides the owners may use Gray, is reached only as an account or an
+  owner: an account sees and inserts only its own row, pending; an owner
+  sees every row and updates only the decision. A user's transaction sees
+  none of it, and `gray_filter` holds nothing on it.
+- No Gray user row is made for an account that may not use Gray: sign-in
+  (`auth.mapUser`) reads the account's access before `gray.ensure_user`.
+  Who may is decided there and only there, for every path (browser,
+  bearer, MCP tool call): an owner (`OWNER_USER_IDS`) always, anyone
+  while that list is empty, and otherwise only an account whose
+  `account_access` row is `granted`.
 - The pool closes a connection after 4 minutes unused (`maxConnIdleTime`)
   and keeps no minimum open, whatever the connection string says
   (`TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends`). Neon suspends
@@ -218,7 +239,24 @@ root `CLAUDE.md`, "Commands". Besides them:
 - There is no authorization in Go. Row-level security decides what a
   caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
   did not exist, and Go never compares a row's owner or member with the
-  caller.
+  caller. The one exception is who is an owner, which is configuration
+  (`OWNER_USER_IDS`), not a row: `auth.RequireOwner` refuses anyone else,
+  and a bearer caller, before an `Owner` route opens `WithOwner`, the only
+  way the database's `app.account_owner` is ever set.
+- Access is cached per server, and the bound is short: an account that is
+  not an owner has its Gray user id, or its refusal, remembered for
+  `accessCacheTTL` (30 seconds, `internal/auth/users.go`), and an owner's
+  decision forgets the account's entry on the server that made it
+  (`auth.ForgetAccess`), so a revocation takes effect at the account's
+  next request there and within 30 seconds on any other
+  (`TestDecisionsTakeEffectPromptly`). Never lengthen it without the
+  owner's decision; the runbook and the README state it.
+- What an account without access can store or send is bounded: one
+  `account_access` row, its username from the verified token, a note of at
+  most 500 characters (`auth.ValidAccessNote`, and the database), and at
+  most 20 new requests a day in all on a server (`requestsPerDay`); a
+  repeated request makes no row and sends no notice, and the owners'
+  notices are bounded again by `report` (20 a day).
 - A refresh ends a session only when identity answers `invalid_grant` with
   status 400 (RFC 6749, section 5.2), or the refresh cookie cannot be one
   this server set. Any other answer, `invalid_grant` with another status
@@ -229,8 +267,8 @@ root `CLAUDE.md`, "Commands". Besides them:
   operation. The web app sends `Gray-Session: defer-renewal` on its data
   requests. A `428` with `Gray-Session: renew` tells it to renew with a
   keepalive `POST /api/internal/session/renew` under an origin-wide Web Lock.
-  Renewal checks the cookies and allowlist and returns 204 without a database
-  lookup. Its 25-second deadline covers the token exchange and key lookup.
+  Renewal checks the cookies and returns 204 without a database lookup; it
+  never decides access, so a session without access is renewed too. Its 25-second deadline covers the token exchange and key lookup.
   A new sign-in requires both a valid access token and a usable refresh token
   before writing any session cookie.
 - The `account` cookie is set and cleared with `refresh_token`, never
@@ -263,9 +301,12 @@ root `CLAUDE.md`, "Commands". Besides them:
 - **What may reach Sentry** is decided in `internal/report` alone: its
   event types (`serverEvent`, `browserEvent`, `feedbackEvent`) are the
   allowlist, and the logging rule holds there more strictly: a route's
-  pattern, never its path; the account's tag, never the `sub`; an error's
-  innermost Go type, never its text; a stack's frames, never a panic's
-  value; a person's own words only in a feedback. A new field, tag or
+  pattern, never its path; the account's tag, never the `sub`, but for
+  a request for access (`accessEvent`), which carries the asking account's
+  `sub`, username and note and nothing else, so that the owner can find
+  and decide it; an error's innermost Go type, never its text; a stack's
+  frames, never a panic's value; a person's own words only in a feedback
+  or a request's note. A new field, tag or
   attribute is the owner's decision and a change to
   `TestNothingForbiddenLeaves`. Every log message is a string literal
   (`TestEveryLogMessageIsALiteral`), since it becomes an event's message.
@@ -337,8 +378,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   free to change with the web app, and never called by the CLI or any
   other client. Their types live in `internal/webwire`, which `wire`'s
   import graph may not hold (`TestCLIDependencyGraph`). Each is a `GET`
-  `User` route except for error reporting and session renewal
-  (`TestTheRouteTableIsExactly`); the app's writes go through `/api/v1`.
+  `User` route except for error reporting, session renewal and access:
+  the `Applicant` routes, an account's own standing and its request, and
+  the `Owner` routes, the list and a decision, each a browser session's
+  only (`TestTheRouteTableIsExactly`); the app's other writes go through
+  `/api/v1`.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at
