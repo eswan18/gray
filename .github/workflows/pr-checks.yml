@@ -437,6 +437,10 @@ jobs:
       # The bash completion test fails here where it would skip elsewhere
       # for want of the bash-completion package, installed below.
       GRAY_REQUIRE_BASH_COMPLETION: "1"
+      # The install script's tests (cmd/gray's install_unix_test.go) fail
+      # here where they would skip elsewhere for want of dash, bash, wget,
+      # shasum or shellcheck, which the runner's image has.
+      GRAY_REQUIRE_INSTALL_TOOLS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

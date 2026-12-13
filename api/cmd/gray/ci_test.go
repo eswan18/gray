@@ -90,8 +90,10 @@ func TestCIBuildsTheCLI(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{installBashCompletion, "go mod download", "make cli-all", "make cli-check", "make cli-test"}, runs)
-	// There, the bash completion test runs, or fails: it never skips.
+	// There, the bash completion test and the install script's run, or
+	// fail: they never skip.
 	assert.Equal(t, "1", cli.Env[requireBashCompletion])
+	assert.Equal(t, "1", cli.Env[requireInstallTools])
 
 	// The Go jobs download every module before anything lists or tests them.
 	for _, key := range []string{"go-checks", "go-test"} {

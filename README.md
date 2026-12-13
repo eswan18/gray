@@ -59,6 +59,8 @@ command-line client").
   `staging/` and `prod/` overlays, and `argocd/`).
 - `scripts/` holds the image's smoke test, the fetch of the end-to-end
   suite's browser, and the CPU-limited test run.
+- `install.sh` installs the command-line client from a release, which
+  `.github/workflows/release.yml` publishes when a version is tagged.
 - `docs/`: `cli.md` is gray's manual, `mcp.md` the MCP server's,
   `deploy-runbook.md` the owner's runbook for everything done by hand,
   and `web-accessible-names.md` the roles and names the web app's
@@ -410,8 +412,17 @@ its own address.
 `gray` is Gray Tasks from a terminal: it signs in through your browser,
 stays signed in, and adds, lists, edits and completes tasks; it manages
 projects, labels, saved filters and your account's settings. It runs on
-macOS and Linux. Build it from source with `make cli` (or `make install`,
-to `~/.local/bin/gray`); `docs/cli.md` is its manual.
+macOS and Linux. Install it with
+
+```sh
+curl -fsSL https://graytasks.com/install.sh | sh
+```
+
+which puts the latest release, its checksum verified, in
+`~/.local/bin/gray`, or build it from source with `make cli` (or `make
+install`, to the same place). `docs/cli.md` is its manual, and says how
+the script works ("Installing it"); `docs/deploy-runbook.md` says how a
+release is cut ("Releasing the command-line client").
 
 ## The MCP server
 
@@ -447,6 +458,9 @@ refuses as null to `wire.NonNullable()`; tests fail until it is.
 to `main`, and reports six checks: `Go`, `Go (musl)`, `Image`, `Secrets`,
 `CLI` and `Web`. What each runs, and the ruleset that requires them, are
 in the root `CLAUDE.md`, "Repository".
+`.github/workflows/release.yml` runs only on a pushed version tag, and
+publishes the command-line client's release (`docs/deploy-runbook.md`,
+"Releasing the command-line client").
 
 ## Deploying
 

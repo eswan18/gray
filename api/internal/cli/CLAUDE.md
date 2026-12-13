@@ -15,6 +15,13 @@ The bash completion test (`cmd/gray`) needs bash and the
 `bash-completion` package. Without them it skips; with
 `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the `CLI` job, it fails instead.
 
+The install script's tests (`cmd/gray/install_unix_test.go`) run
+`install.sh` under each of `sh`, `dash` and `bash --posix`, and need
+`wget`, `shasum` and `shellcheck` for some of their cases. Without one,
+those skip; with `GRAY_REQUIRE_INSTALL_TOOLS=1`, as in the `CLI` job, they
+fail instead. The script's rules are the root `CLAUDE.md`'s, "The
+command-line client's releases".
+
 ## Standing rules
 
 - The gray binary's import graph, the non-test code of `cmd/gray` and

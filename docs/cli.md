@@ -7,10 +7,44 @@ macOS and Linux. Every rule about tasks lives in the server; gray turns your
 arguments into requests and the answers into text, or, with `--json`, the
 server's own JSON.
 
-## Building it
+## Installing it
 
-There is no packaged release yet (issue #16): build it from source with Go,
-the version in `api/go.mod`. No C compiler is needed.
+```sh
+curl -fsSL https://graytasks.com/install.sh | sh
+```
+
+installs the latest release for this machine (macOS or Linux, on arm64 or
+x86_64) in `~/.local/bin/gray`. The script is `install.sh` at the root of
+this repository. It downloads the binary and the release's
+`checksums.txt`, checks the binary's SHA-256 against it, runs the binary
+once to see that it works here, and only then moves it into place, so a
+failed or interrupted install leaves any gray you had untouched. It never
+uses `sudo`, and installs nothing but that one file. It says where it put
+gray and what `gray version` reports, and whether that directory is on
+your `PATH`; then `gray login` signs you in.
+
+| Variable | What it does |
+|---|---|
+| `GRAY_VERSION` | A release's tag, such as `v1.2.3`, to install instead of the latest |
+| `GRAY_INSTALL_DIR` | The directory to install in, an absolute path, instead of `~/.local/bin` |
+| `GRAY_RELEASES_URL` | Where to download releases from instead of this repository's GitHub releases: `https`, or `http` on a loopback address, for a mirror or a test |
+
+```sh
+curl -fsSL https://graytasks.com/install.sh | GRAY_VERSION=v1.2.3 sh
+curl -fsSL https://graytasks.com/install.sh | GRAY_INSTALL_DIR="$HOME/bin" sh
+```
+
+To upgrade, run it again. To remove gray, run `gray logout --forget`
+first, which removes its sign-in wherever it is kept, then delete the file
+it installed (`rm ~/.local/bin/gray`) and, if you like, its configuration
+directory ("Configuration"). Releases are published at
+`https://github.com/eswan18/gray/releases`, each binary bare, named
+`gray-<os>-<arch>`, beside `checksums.txt`; they are not signed or
+notarised. Windows is not supported.
+
+### Building it from source
+
+Build it with Go, the version in `api/go.mod`. No C compiler is needed.
 
 ```sh
 make cli                   # bin/gray, for this machine
