@@ -1398,14 +1398,15 @@ If it fails:
 
 ### `graytasks.com/install.sh`
 
-The address people run is a Cloudflare redirect, not a file: a Single
-Redirect rule on the `graytasks.com` zone (Rules → Redirect Rules), when
-the request's full URI equals `https://graytasks.com/install.sh`, to the
-static URL `https://raw.githubusercontent.com/eswan18/gray/main/install.sh`,
-status 302, query string not kept. So `install.sh` on `main` is what
-everyone runs as soon as it merges (`CLAUDE.md`, "The command-line
-client's releases"); GitHub's raw files are cached for up to five
-minutes. Check it with
+The address people run is a redirect, not a file. The landing site, the
+`gray-site` repository, which Cloudflare serves at `graytasks.com`, holds
+it as one line of its `public/_redirects`: `/install.sh` to
+`https://raw.githubusercontent.com/eswan18/gray/main/install.sh`, status
+302, so that nothing remembers the target when it changes. A push to that
+repository's `main` deploys it; nothing in Cloudflare's dashboard is
+involved. So `install.sh` on `main` here is what everyone runs as soon as
+it merges (`CLAUDE.md`, "The command-line client's releases"); GitHub's
+raw files are cached for up to five minutes. Check it with
 
 ```sh
 curl -sSI https://graytasks.com/install.sh | grep -i '^location:'
@@ -1414,7 +1415,7 @@ curl -sSI https://graytasks.com/install.sh | grep -i '^location:'
 
 If this repository becomes private, both the raw file and the releases
 stop being reachable: the script must then be served from somewhere
-else, which the rule then points at, and the binaries published
+else, which that line then points at, and the binaries published
 somewhere else, which `GRAY_RELEASES_DEFAULT` in `install.sh`, the only
 place that names their address, then names.
 
