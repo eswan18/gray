@@ -234,6 +234,52 @@ root, so their rules are here; the rest of the deployment's are in
   (`GIT_DIR`): mounted at the same path, it can scan 0 commits and report
   no leaks.
 
+### The command-line client's releases
+
+`install.sh` and `.github/workflows/release.yml` sit at the root, so their
+rules are here; gray's own are in `api/internal/cli/CLAUDE.md`, and how a
+release is cut in `docs/deploy-runbook.md`, "Releasing the command-line
+client".
+
+- `install.sh` is the only file that knows where gray's binaries are
+  downloaded from: its `GRAY_RELEASES_DEFAULT`, with the two layouts beside
+  it. Nothing else but documents names that address
+  (`TestOnlyTheInstallScriptKnowsWhereBinariesAre`, in `api/cmd/gray`), so
+  that moving the binaries, should the repository become private, is a
+  change to that one line and the documents.
+- `install.sh` on `main` is what everyone runs the moment it merges:
+  `https://graytasks.com/install.sh` redirects to the raw file there. So it
+  must always work against the latest published release. A change to the
+  binaries' names, the address's layout or `checksums.txt`'s form
+  keeps the old working until a release with the new one is published,
+  and only then drops it.
+- The binaries' names have one source, the `Makefile`'s `CLI_TARGETS` as
+  `cli-all` names them, `gray-<os>-<arch>`: `release.yml`'s `ASSETS` and
+  what `install.sh` asks for must be exactly those
+  (`TestReleaseWorkflow`, `TestInstallScriptInstallsEachPlatform`), so a
+  renamed binary fails a test, never an install. A release's tag is
+  `vMAJOR.MINOR.PATCH`, with an optional `-prerelease`, which
+  `release.yml`'s `TAG_PATTERN` and `install.sh`'s `GRAY_VERSION` check
+  accept alike (`TestInstallScriptAcceptsTheWorkflowsTags`).
+- `install.sh` is POSIX `sh`, and runs under dash and `bash --posix`
+  alike; its tests run it under each that the machine has, against a
+  local server, and `shellcheck` reads it (`install_unix_test.go`). Its
+  body is functions, called on its last line only, so a download cut
+  short runs nothing (`TestInstallScriptCutShortRunsNothing`). It never
+  uses `sudo`, never installs a file whose SHA-256 it has not checked
+  against the release's `checksums.txt`, downloads only over `https`
+  (an override of its address may be `http` only on a loopback address),
+  and prints only fixed text and values it has checked are printable,
+  never a server's or a program's bytes as they came.
+- `release.yml` runs on a pushed tag alone and no pull request runs it,
+  so `TestReleaseWorkflow` holds it to its shape: `permissions: {}` at the
+  top, `contents: write` on the publishing job alone, no checkout there and
+  none keeping the token, no expression inside a script, no cache, every
+  action pinned as here (`TestEveryWorkflowsActionsArePinned`), and the
+  release created as a draft, its files uploaded, and only then
+  published, so that "latest" never names a release whose files are
+  still arriving.
+
 ### Changes and documents
 
 - No change logs in any document: no dated "what changed" lists, no

@@ -1335,6 +1335,90 @@ reports.
   once for a read or a repeatable write, and an MCP tool call is told that
   nothing was done.
 
+## Releasing the command-line client
+
+gray, the command-line client, is released apart from the server: a
+version's tag pushed on a commit of `main` runs
+`.github/workflows/release.yml`, which publishes a GitHub release of this
+repository holding the four binaries `make cli-all` builds
+(`gray-darwin-arm64`, `gray-darwin-amd64`, `gray-linux-amd64`,
+`gray-linux-arm64`), bare, and `checksums.txt`, their SHA-256 sums as
+`sha256sum` writes them. People install it with `curl -fsSL
+https://graytasks.com/install.sh | sh` (`docs/cli.md`, "Installing it").
+
+The workflow has three jobs, each of which must pass before the next
+starts:
+
+1. **Build**, with a token that can only read. It refuses a tag that is not
+   `vMAJOR.MINOR.PATCH`, with an optional `-prerelease`, and one whose
+   commit is not on `main`; runs `make cli-check` and `make cli-test`, as
+   the `CLI` check does; builds with `make cli-all VERSION=<tag>`, so that
+   `gray version` reports the tag; and writes `checksums.txt`.
+2. **Publish**, the only job that can write. It creates the release as a
+   draft, uploads the five files, and only then publishes it, so that
+   `releases/latest/download/...` never names a release whose files are
+   still arriving. A tag with a hyphen, such as `v0.2.0-rc.1`, is
+   published as a prerelease, which "latest" never names, so the
+   installs of everyone who asks for the latest are not touched.
+3. **Install**, on `ubuntu-latest` and `macos-latest`: the tagged commit's
+   `install.sh` installs the release just published, asking for that
+   version, and the installed gray must report the tag.
+
+### Cutting a release
+
+Try the pipeline with a prerelease first, then tag the release itself on
+the same commit:
+
+```sh
+git switch main && git pull
+git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1
+gh run list --workflow release.yml --limit 1   # then: gh run watch <its id>
+curl -fsSL https://graytasks.com/install.sh | GRAY_VERSION=v0.2.0-rc.1 sh   # optional: try it here
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+Success looks like: the run's three jobs green, the release at
+`https://github.com/eswan18/gray/releases` with five files, and, for a
+release without a hyphen, marked "Latest". Never move or reuse a tag:
+if something is wrong, fix it on `main` and tag the next version.
+
+If it fails:
+
+- **Build** failed: nothing was published. Fix the cause on `main` and
+  tag a new version.
+- **Publish** failed: a draft may be left, which nobody can download.
+  Delete it on the releases page (a draft is listed there only for those
+  who can write), then re-run the workflow's failed jobs from the run's
+  page.
+- **Install** failed: the release is published, and if it is not a
+  prerelease, it is what everyone now installs. Mark it a prerelease at
+  once (`gh release edit <tag> --prerelease --latest=false`), which gives
+  "latest" back to the release before it, then find out why and tag a
+  new version.
+
+### `graytasks.com/install.sh`
+
+The address people run is a redirect, not a file. The landing site, the
+`gray-site` repository, which Cloudflare serves at `graytasks.com`, holds
+it as one line of its `public/_redirects`: `/install.sh` to
+`https://raw.githubusercontent.com/eswan18/gray/main/install.sh`, status
+302, so that nothing remembers the target when it changes. A push to that
+repository's `main` deploys it; nothing in Cloudflare's dashboard is
+involved. So `install.sh` on `main` here is what everyone runs as soon as
+it merges (`CLAUDE.md`, "The command-line client's releases"); GitHub's
+raw files are cached for up to five minutes. Check it with
+
+```sh
+curl -sSI https://graytasks.com/install.sh | grep -i '^location:'
+# => location: https://raw.githubusercontent.com/eswan18/gray/main/install.sh
+```
+
+If this repository becomes private, both the raw file and the releases
+stop being reachable: the script must then be served from somewhere
+else, which that line then points at, and the binaries published
+somewhere else, which `GRAY_RELEASES_DEFAULT` in `install.sh`, the only
+place that names their address, then names.
+
 ## Rolling back
 
 Rollback is forward-only past a migration. The server refuses to start unless
