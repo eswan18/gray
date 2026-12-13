@@ -553,8 +553,9 @@ status 1).
 
 ## Known limits
 
-- No packaged install, and no Windows support yet: gray is built from
-  source for macOS and Linux (issues #16 and #18).
+- No Windows support yet (issue #18), and no Homebrew package (issue #16):
+  gray is installed by the script, or built from source, for macOS and
+  Linux ("Installing it").
 - Tasks are named by reference, never by title (issue #17).
 - `gray comment list` shows "you", or the first 8 digits of another
   author's id: the server gives no names yet.
