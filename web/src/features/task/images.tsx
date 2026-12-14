@@ -1,43 +1,128 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { ImagePlus, X } from "lucide-react";
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type ClipboardEvent,
-  type DragEvent,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
 
 import { isApiError } from "@/api/errors";
 import { api } from "@/api/routes";
 import { ACCEPT, prepareImage, splitImages, withImages, type Attachment } from "@/lib/images";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { scrim } from "@/ui/surface";
 
+// Keep the dialog in the same React tree as the thumbnail so Radix
+// restores focus to it, even inside a phone sheet or a draft.
 function Picture({ image, small = false }: { image: Attachment; small?: boolean }) {
   const [failed, setFailed] = useState(false);
   const name = image.alt || "Attachment";
   if (failed) return <span className="text-small text-muted">Image unavailable</span>;
   return (
-    <a
-      href={image.src}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={`Open ${name} in a new tab`}
-      className="block max-w-full cursor-zoom-in rounded-lg"
+    <Dialog.Root>
+      <Dialog.Trigger asChild>
+        <Button
+          variant="ghost"
+          aria-label={`View ${name}`}
+          className="min-h-11 min-w-11 max-w-full cursor-zoom-in rounded-lg p-0"
+          // Safari can otherwise blur the editor to the page on a button press.
+          onMouseDown={(event) => event.currentTarget.focus({ preventScroll: true })}
+        >
+          <img
+            src={image.src}
+            alt={name}
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(true)}
+            className={cn(
+              "rounded-lg border border-line bg-chip object-contain",
+              small ? "size-20" : "max-h-80 max-w-full",
+            )}
+          />
+        </Button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) e.preventDefault();
+          }}
+          className={cn(
+            scrim,
+            "z-50 flex overflow-auto overscroll-contain bg-scrim/80 px-4 py-[max(4rem,env(safe-area-inset-top))]",
+          )}
+        >
+          <ImageViewer name={name} src={image.src} />
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function ImageViewer({ name, src }: { name: string; src: string }) {
+  const [full, setFull] = useState(false);
+  const [canZoom, setCanZoom] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Keep the same image mounted through zooms and window resizes.
+  const picture = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const image = picture.current;
+    if (!image || full) return;
+    const observer = new ResizeObserver(() => {
+      setCanZoom(
+        image.naturalWidth > image.clientWidth || image.naturalHeight > image.clientHeight,
+      );
+    });
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, [full, failed]);
+  return (
+    <Dialog.Content
+      data-image-viewer=""
+      className="relative m-auto shrink-0 outline-none"
+      aria-describedby={undefined}
+      onKeyDown={(e) => e.stopPropagation()}
+      onBlur={(e) => e.stopPropagation()}
     >
-      <img
-        src={image.src}
-        alt={name}
-        loading="lazy"
-        decoding="async"
-        onError={() => setFailed(true)}
-        className={cn(
-          "rounded-lg border border-line bg-chip object-contain",
-          small ? "size-20" : "max-h-80 max-w-full",
-        )}
-      />
-    </a>
+      <Dialog.Title className="sr-only">{name}</Dialog.Title>
+      <Dialog.Close asChild>
+        <Button
+          variant="icon"
+          size="phone"
+          aria-label="Close image"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-10 bg-raised text-fg shadow-sm"
+        >
+          <X size={20} aria-hidden="true" />
+        </Button>
+      </Dialog.Close>
+      {failed ? (
+        <p role="alert" className="rounded-lg bg-raised p-4 text-body">
+          Image unavailable
+        </p>
+      ) : (
+        <>
+          <img
+            ref={picture}
+            src={src}
+            alt={name}
+            draggable={false}
+            onError={() => setFailed(true)}
+            className={cn(
+              "rounded-lg bg-raised shadow-xl",
+              full ? "max-w-none" : "max-h-[calc(100dvh-8rem)] max-w-[calc(100vw-2rem)]",
+            )}
+          />
+          {canZoom && (
+            <Button
+              variant="ghost"
+              aria-label={full ? "Fit image to screen" : "View at actual size"}
+              className={cn(
+                "absolute inset-0 min-h-0 rounded-lg p-0 hover:bg-transparent",
+                full ? "cursor-zoom-out" : "cursor-zoom-in",
+              )}
+              onClick={() => setFull(!full)}
+            />
+          )}
+        </>
+      )}
+    </Dialog.Content>
   );
 }
 
@@ -75,7 +160,6 @@ export function useImages(
   const pending = useRef<{ controller: AbortController; files: File[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [dragging, setDragging] = useState(false);
   useLayoutEffect(() => () => pending.current?.controller.abort(), []);
 
   function cancel() {
@@ -83,7 +167,6 @@ export function useImages(
     pending.current = null;
     setBusy(false);
     setError("");
-    setDragging(false);
   }
 
   async function attach(files: File[]) {
@@ -137,29 +220,12 @@ export function useImages(
     }
   }
 
-  const drop = {
-    onDragOver(e: DragEvent) {
-      if (!e.dataTransfer.types.includes("Files")) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = disabled ? "none" : "copy";
-      setDragging(!disabled);
-    },
-    onDragLeave() {
-      setDragging(false);
-    },
-    onDrop(e: DragEvent) {
-      setDragging(false);
-      if (!e.dataTransfer.files.length) return;
-      e.preventDefault();
-      void attach(Array.from(e.dataTransfer.files));
-    },
-  };
   const hint = `Attach image to ${field}`;
   return {
     busy,
     cancel,
-    dragging,
-    drop,
+    attach,
+    error,
     input: {
       ref: textarea,
       value: text,

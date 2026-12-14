@@ -138,3 +138,87 @@ it("restores a description rejected on save so an expired image can be removed",
   await user.click(button("Save"));
   await settle(() => srv.task?.description === "Notes");
 });
+
+it.each(["desktop", "phone"] as const)(
+  "views a draft without committing or cancelling it on %s",
+  async (layout) => {
+    const { user, srv } = await openPanel(t, { me, layout });
+    await user.click(button("Add a description"));
+    fireEvent.change(description(), { target: { value: "Notes\n" + line } });
+    await user.click(button("View screen.png"));
+    expect(screen.getByRole("dialog", { name: "screen.png" })).toBeVisible();
+    expect(button("Close image")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "screen.png" }) === null);
+    await settle(() => button("View screen.png") === document.activeElement);
+    expect(description()).toHaveValue("Notes");
+    expect(button("Remove screen.png")).toBeVisible();
+    expect(readDraft(`description:${t.id}`)).toBe("Notes\n" + line);
+    expect(srv.writes()).toEqual([]);
+  },
+);
+
+it("shows both destinations before aiming and ignores text drags and misses", async () => {
+  const { user, srv } = await openPanel(t, { me });
+  await user.type(comment(), "Keep this");
+  const file = new File(["bytes"], "screen.png", { type: "image/png" });
+  const drag = { dataTransfer: { types: ["Files"], files: [file] } };
+  const labels = () => screen.queryAllByText(/^Add image to/);
+  expect(fireEvent.dragOver(comment(), { dataTransfer: { types: ["text/plain"] } })).toBe(true);
+  expect(labels()).toHaveLength(0);
+  fireEvent.dragEnter(document.body, drag);
+  expect(screen.getByText("Add image to description")).toBeVisible();
+  expect(screen.getByText("Add image to comment")).toBeVisible();
+  fireEvent.dragLeave(document.body, drag);
+  expect(labels()).toHaveLength(0);
+  fireEvent.dragEnter(document.body, drag);
+  expect(fireEvent.drop(document.body, drag)).toBe(false);
+  expect(labels()).toHaveLength(0);
+  // Cancelling in the source application can end a drag silently.
+  fireEvent.dragOver(document.body, drag);
+  expect(labels()).toHaveLength(2);
+  await settle(() => labels().length === 0);
+  expect(comment()).toHaveValue("Keep this");
+  expect(srv.writes()).toEqual([]);
+});
+
+it("does not attach images dropped on Schedule or Organize", async () => {
+  const { srv } = await openPanel(t, { me });
+  const prepare = vi.spyOn(images, "prepareImage").mockResolvedValue("encoded");
+  const file = new File(["bytes"], "screen.png", { type: "image/png" });
+  for (const name of ["Schedule", "Organize"]) {
+    const target = screen.getByRole("group", { name });
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "copy" };
+    fireEvent.dragOver(target, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("none");
+    expect(fireEvent.drop(target, { dataTransfer })).toBe(false);
+  }
+  expect(prepare).not.toHaveBeenCalled();
+  expect(button("Add a description")).toBeVisible();
+  expect(srv.writes()).toEqual([]);
+});
+
+it.each(["description", "comment"])(
+  "drops into the %s section without aiming at a textbox",
+  async (field) => {
+    const { srv } = await openPanel(t, { me });
+    vi.spyOn(images, "prepareImage").mockResolvedValue("encoded");
+    const uploads = held("post", "/api/internal/images");
+    const target =
+      field === "description"
+        ? button("Add a description")
+        : screen.getByRole("heading", { name: "Comments" });
+    const file = new File(["bytes"], "screen.png", { type: "image/png" });
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "none" };
+    fireEvent.dragOver(target, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("copy");
+    fireEvent.drop(target, { dataTransfer });
+    expect(screen.queryByText(/^Add image to/)).toBeNull();
+    await settle(() => uploads.length === 1);
+    uploads[0].answer(ok({ id }));
+    await settle(() => screen.queryByText("Uploading image…") === null);
+    expect(button("Remove screen.png")).toBeVisible();
+    expect(readDraft(`${field}:${t.id}`)).toBe(line);
+    expect(srv.writes()).toEqual([]);
+  },
+);
