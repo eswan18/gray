@@ -308,9 +308,15 @@ Comments use plain text. Raw HTML appears as text, and only `http` and
 
 Paste a screenshot, drop an image file, or use the image button in
 Details, a task description or a comment. A comment can be just an image.
-Titles stay text-only. Remove a preview with its × before saving. Saved
-images appear below the text and open at full size in a new tab. To remove
-one from a description, edit the description, click × and save.
+Titles stay text-only. When you drag a file over Gray, labels show where
+to drop it. The upper part of the task panel adds it to the description,
+the lower part adds it to a comment draft, and Quick Add puts it in Details
+for a new task.
+
+Click a preview or saved image to view it over the page. Click a large
+image again to switch between fitting the screen and actual size. Press
+Escape, click outside the image, or use the close button to return to your
+work. To remove an image while editing, click the × on its preview.
 
 Each description or comment can hold up to eight images. Gray accepts PNG,
 JPEG, WebP and GIF files up to 20 MiB each. The browser makes a still image

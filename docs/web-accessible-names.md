@@ -462,7 +462,10 @@ so that the title is heard once.
 - The buttons "Attach image to description" and "Attach image to comment"
   open a file picker. "Uploading image…" is a status and a failed upload
   is an alert. Each preview has a "Remove <filename>" button. Previews
-  and saved images are links named "Open <filename> in a new tab".
+  and saved images have a "View <filename>" button. It opens a dialog
+  named by the filename with focus on "Close image". For large images
+  the image itself is a button named "View at actual size" or "Fit image
+  to screen". Escape closes just the viewer.
 
 ## A new project or label
 

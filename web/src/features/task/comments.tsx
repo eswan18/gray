@@ -16,6 +16,7 @@ import { fieldMessage } from "@/features/task/fields/field-save";
 import { describeFailure, messageOf, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { Linkified } from "@/lib/linkify";
+import { ImageDrop } from "@/features/task/image-drop";
 import { Images, useImages } from "@/features/task/images";
 import { splitImages, withImages } from "@/lib/images";
 import { Button } from "@/ui/button";
@@ -217,13 +218,8 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
 
   const described = problem ? errorId : undefined;
   return (
-    <div
-      {...attachments.drop}
-      className={cn(
-        "flex flex-col items-stretch gap-2",
-        attachments.dragging && "rounded-lg bg-chip ring-2 ring-control",
-      )}
-    >
+    <div className="flex flex-col items-stretch gap-2">
+      <ImageDrop field="comment" receive={add.isPending ? null : attachments.attach} />
       <textarea
         aria-label="Add a comment"
         placeholder="Add a comment…"

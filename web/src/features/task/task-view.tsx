@@ -8,6 +8,7 @@ import type { FieldLayout } from "@/features/task/fields/field-row";
 import { PriorityField } from "@/features/task/fields/priority-field";
 import { ScheduleGroup } from "@/features/task/fields/schedule";
 import { TitleField } from "@/features/task/fields/title-field";
+import { ImageDropZone } from "@/features/task/image-drop";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useTaskEdit } from "@/features/task/use-task-edit";
 import { cn } from "@/ui/cn";
@@ -65,46 +66,67 @@ export function TaskView({
   const { completing, unanswered, ringing, busy } = useCompletionState();
   const done = task.completed_at !== null || (completing.has(task.id) && unanswered.has(task.id));
   return (
-    <div className={cn("flex flex-col", phone ? "gap-4" : "gap-[18px]")}>
-      <div className="flex items-start gap-3">
-        {complete && (
-          <RoundCheck
-            size={phone ? "phone-panel" : "panel"}
-            label={`Complete “${task.title}”`}
-            checked={done}
-            // The row's ring and check: a second press while it sweeps
-            // cancels. Sent, the panel stays as it is, the box waiting
-            // until its window closes, so that a repeating task's next
-            // occurrence is not completed while this one's Undo is offered.
-            ringSince={ringing.get(task.id)}
-            disabled={done || busy.has(task.id)}
-            onChange={() => complete(task)}
-          />
-        )}
-        <TitleField
-          task={task}
-          layout={layout}
-          save={save}
-          titleId={titleId}
-          headingRef={headingRef}
-        />
-        {titleEnd}
-      </div>
-      <DescriptionField task={task} layout={layout} save={save} />
-      <div
-        className={cn("flex flex-col", phone ? "gap-[18px]" : "gap-3.5 border-y border-line py-4")}
+    <div className="flex min-h-full flex-col">
+      <ImageDropZone
+        className={
+          phone
+            ? "-mx-4 -mt-[18px] gap-4 px-4 pt-[18px] pb-[9px]"
+            : "-mx-6 -mt-[22px] gap-[18px] px-6 pt-[22px] pb-[7px]"
+        }
       >
-        <FieldGroup name="Schedule" layout={layout}>
+        <div className="flex items-start gap-3">
+          {complete && (
+            <RoundCheck
+              size={phone ? "phone-panel" : "panel"}
+              label={`Complete “${task.title}”`}
+              checked={done}
+              // The row's ring and check: a second press while it sweeps
+              // cancels. Sent, the panel stays as it is, the box waiting
+              // until its window closes, so that a repeating task's next
+              // occurrence is not completed while this one's Undo is offered.
+              ringSince={ringing.get(task.id)}
+              disabled={done || busy.has(task.id)}
+              onChange={() => complete(task)}
+            />
+          )}
+          <TitleField
+            task={task}
+            layout={layout}
+            save={save}
+            titleId={titleId}
+            headingRef={headingRef}
+          />
+          {titleEnd}
+        </div>
+        <DescriptionField task={task} layout={layout} save={save} />
+        <FieldGroup
+          name="Schedule"
+          layout={layout}
+          className={phone ? "" : "border-t border-line pt-4"}
+        >
           <ScheduleGroup task={task} me={me} layout={layout} save={save} />
         </FieldGroup>
-        <FieldGroup name="Organize" layout={layout}>
+      </ImageDropZone>
+      <ImageDropZone
+        className={cn(
+          "grow",
+          phone
+            ? "-mx-4 -mb-6 gap-4 px-4 pt-[9px] pb-6"
+            : "-mx-6 -mb-10 gap-[18px] px-6 pt-[7px] pb-10",
+        )}
+      >
+        <FieldGroup
+          name="Organize"
+          layout={layout}
+          className={phone ? "" : "border-b border-line pb-4"}
+        >
           {Project && <Project {...piece} />}
           <PriorityField task={task} layout={layout} save={save} />
           {Labels && <Labels {...piece} />}
         </FieldGroup>
-      </div>
-      {Comments && <Comments {...piece} />}
-      {!phone && Actions && <Actions {...piece} place="footer" />}
+        {Comments && <Comments {...piece} />}
+        {!phone && Actions && <Actions {...piece} place="footer" />}
+      </ImageDropZone>
     </div>
   );
 }
@@ -118,9 +140,11 @@ export function TaskView({
 function FieldGroup({
   name,
   layout,
+  className,
   children,
 }: {
   name: string;
+  className?: string;
   layout: FieldLayout;
   children: ReactNode;
 }) {
@@ -128,7 +152,11 @@ function FieldGroup({
   const phone = layout === "phone";
   const Heading = phone ? "h2" : "h3";
   return (
-    <div role="group" aria-labelledby={id} className={cn("flex flex-col", !phone && "gap-0.5")}>
+    <div
+      role="group"
+      aria-labelledby={id}
+      className={cn("flex flex-col", !phone && "gap-0.5", className)}
+    >
       <Heading id={id} className={cn("text-[15px] font-bold text-fg", phone ? "pb-0.5" : "pb-1")}>
         {name}
       </Heading>

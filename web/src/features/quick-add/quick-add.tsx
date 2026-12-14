@@ -46,6 +46,7 @@ import { report } from "@/lib/report";
 // panel's date fields use it.
 import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import type { Given } from "@/lib/typed/typed";
+import { ImageDrop } from "@/features/task/image-drop";
 import { useImages } from "@/features/task/images";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -365,7 +366,8 @@ export function QuickAdd({
   // The details show once the title holds a word, and stay while they hold
   // anything, so that nothing typed in them is ever hidden.
   const attachments = useImages(details, changeDetails, "details", phone, sending);
-  const showDetails = normalizeTitle(text) !== "" || details !== "" || attachments.busy;
+  const showDetails =
+    normalizeTitle(text) !== "" || details !== "" || attachments.busy || !!attachments.error;
   const labelsError =
     errors.label_ids ?? (choice.labelIds.length > MAX_LABELS ? LABELS_MAX : undefined);
 
@@ -673,7 +675,6 @@ export function QuickAdd({
   const detailsField = showDetails ? (
     <>
       <textarea
-        {...attachments.drop}
         {...attachments.input}
         aria-label="Details"
         placeholder="Add details…"
@@ -691,7 +692,6 @@ export function QuickAdd({
             ? [framedField, "col-start-2 row-start-2 w-full"]
             : [control, "w-full px-3 py-2.5"],
           phone && "min-h-11",
-          attachments.dragging && "rounded-lg bg-chip ring-2 ring-control",
         )}
       />
       <div
@@ -852,14 +852,16 @@ export function QuickAdd({
       noValidate
       onSubmit={onSubmit}
       aria-busy={sending || undefined}
-      className={
+      className={cn(
         inline
           ? // Focus on More or in the expander darkens the frame's line to
             // the control colour; the field's focus is the frame's own.
             cn(fieldFrame, "rounded-2xl bg-raised focus-within:border-control")
-          : "flex flex-col gap-3"
-      }
+          : "flex flex-col gap-3",
+        "relative",
+      )}
     >
+      <ImageDrop form={form} field="details" receive={sending ? null : attachments.attach} />
       {inline ? (
         <>
           {/* The details lie under the title, in its column, and More and
