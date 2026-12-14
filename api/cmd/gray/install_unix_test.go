@@ -246,9 +246,27 @@ func newSandbox(t *testing.T, os_, arch string, without ...string) *sandbox {
 			require.NoError(t, os.Symlink(p, filepath.Join(sb.bin, tool)))
 		}
 	}
-	uname := "#!/bin/sh\ncase $1 in\n-s) printf '%s\\n' \"$FAKE_UNAME_S\" ;;\n-m) printf '%s\\n' \"$FAKE_UNAME_M\" ;;\n*) exit 1 ;;\nesac\n"
-	require.NoError(t, os.WriteFile(filepath.Join(sb.bin, "uname"), []byte(uname), 0o755))
+	require.NoError(t, os.Symlink(fakeUname(t), filepath.Join(sb.bin, "uname")))
 	return sb
+}
+
+// fakeUname is the path of the stand-in for uname, testdata/uname, which
+// answers from FAKE_UNAME_S and FAKE_UNAME_M. It is a file of the
+// repository, linked into each sandbox, and never one a test writes: these
+// tests run at once, and a program started by one, between its fork and its
+// exec, holds every file another has open, a script being written among
+// them. Linux refuses to run a file anything holds open for writing ("Text
+// file busy", exit 126), so a script a test wrote and ran at once failed
+// now and then. Nothing else these tests write is run: the fake gray
+// reaches the script through curl or wget, which write it themselves.
+func fakeUname(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("testdata", "uname"))
+	require.NoError(t, err)
+	info, err := os.Stat(p)
+	require.NoError(t, err)
+	require.NotZero(t, info.Mode().Perm()&0o111, "%s is not executable: git lost its mode", p)
+	return p
 }
 
 // installDir is where install.sh installs by default: ~/.local/bin.

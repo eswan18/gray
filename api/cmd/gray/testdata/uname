@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in for uname, for install.sh's tests (install_unix_test.go,
+# newSandbox): it answers -s and -m from the environment. It is a file of the
+# repository, never one a test writes, since a file a test wrote and then
+# ran can fail to run with "Text file busy".
+case $1 in
+-s) printf '%s\n' "$FAKE_UNAME_S" ;;
+-m) printf '%s\n' "$FAKE_UNAME_M" ;;
+*) exit 1 ;;
+esac
