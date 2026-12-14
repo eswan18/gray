@@ -386,13 +386,13 @@ jobs:
     name: Image
     runs-on: ubuntu-latest
     # A cold build, every time: pulling the Node and Go images, building the
-    # web app beside compiling the parser's C and linking the server, then
-    # the smoke test's Postgres and its checks, about four minutes in all.
+    # web app beside compiling the parser's C and linking the server (about
+    # a minute), then the smoke test's Postgres and its checks (about 15 s).
     # The created-time check then builds cold once more, in a BuildKit
-    # container of its own, and once warm; on a laptop the cold build takes
-    # 40 s to 2 min by how fast the base images pull, and the warm one under
-    # 10 s. The limit leaves a wide margin and still stops a hung build.
-    timeout-minutes: 20
+    # container of its own, and once warm (about 1 min 20 s for the two):
+    # under three minutes in all, as measured on a runner. The limit leaves
+    # a wide margin and still stops a hung build.
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
