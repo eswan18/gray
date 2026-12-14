@@ -181,3 +181,10 @@ command-line client's releases".
   makes it so, or waits for raw mode to be on and restores it. Enter raw
   mode nowhere else, and never outside that lock
   (`TestAbandonAsRawModeIsEntered`).
+- **A parallel test never runs a program it wrote itself.** Such tests
+  run at once, and a program one starts holds, between its fork and its
+  exec, every file another test has open; Linux refuses to run a file held
+  open for writing ("Text file busy"), so such a test fails now and then,
+  and only on Linux. A stand-in program is a file of the repository, as
+  `cmd/gray/testdata/uname` is, or one another process writes, as the fake
+  gray that `curl` downloads is.
