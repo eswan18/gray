@@ -139,10 +139,25 @@ root, so their rules are here; the rest of the deployment's are in
   entries it uses, which copies each into that step's layer, so without the
   deletion the layer, and the registry cache that exports it every build,
   would carry the whole dependency cache beside the binary.
-- The runtime stage's two `COPY`s are `--link`, so each layer is cached by
-  what it copies alone: the binary changes with every commit, and without
-  `--link` the web app's layer above it is remade every build, which
-  unpacks the whole web stage first (`TestTheImageBuildsTheWebApp`).
+- The runtime stage copies the web app and then the server's binary, each
+  `--link`, so each layer is cached by what it copies alone, whatever is
+  below it (`TestTheImageBuildsTheWebApp`).
+- The server's binary is the image's last layer, because it is the one
+  layer new for every commit: it embeds `GIT_SHA`. BuildKit gives an image
+  its last layer's time as its `created` time, and staging's Image Updater
+  (`k8s/argocd/image-updater.yaml`) takes the newest build by exactly that.
+  A last layer the cache keeps, such as the web app's for a commit that
+  leaves `web/` alone, gives the new image the time of the build before, and
+  staging never takes it. `TestTheBinarysLayerIsTheImagesLast` holds the
+  order; `scripts/image-created.sh` (the `Image` check, and `make
+  smoke-image`) holds what BuildKit makes of it: two builds with
+  `cloudbuild.yaml`'s pinned BuildKit, the second as the next commit's, must
+  differ only in the last layer and give the second a later time. It needs
+  that BuildKit: Docker's own builder, with its classic image store, remakes
+  a `--link` layer whose base changed, so it passes whatever the order.
+  Passing BuildKit `SOURCE_DATE_EPOCH` instead sets the time, but it enters
+  every `WORKDIR`'s cache key, so each build would miss the cache of both
+  build stages.
 - The Cloud Build builder, `gcr.io/cloud-builders/docker`, is pinned to the
   digest Cloud Build's workers were seen to hold already (in the global
   region; a step that names the bare tag records it in

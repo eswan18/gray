@@ -1269,7 +1269,15 @@ fast.
    untagged image.
 2. Staging's Image Updater (`k8s/argocd/image-updater.yaml`) sets the
    `gray-staging` Application's image to the newest tag that is a bare
-   short SHA, which only that build pushes.
+   short SHA, which only that build pushes. Newest is by the image's
+   `created` time, the time its last layer, the server's binary, was built
+   (`CLAUDE.md`, "The image"), so the build that ran last wins, not the
+   latest commit. Re-running the newest commit's build changes nothing:
+   every layer comes from the layer cache, and the image is the same.
+   Re-running an older commit's build does: the cache holds only the build
+   before's layers, so the older commit's binary layer is built again, its
+   image becomes the newest, and staging moves back to that commit until
+   the next build of `main`; `bif promote gray` would then promote it.
 3. ArgoCD syncs `k8s/staging` with that image, in sync waves: first the
    namespace, the service accounts, the secret classes and the ConfigMaps;
    then the `gray-migrate` Job, an ArgoCD `Sync` hook, which runs
@@ -1442,7 +1450,9 @@ file if it did.
   Deployment back.
 - Staging: the Image Updater moves staging to the newest build, so a patch
   would not last. Revert the change on `main`; the revert's build reaches
-  staging on its own.
+  staging on its own. Re-running the previous commit's build also moves
+  staging back, since the build that ran last is the newest ("How a
+  release reaches production"), but only until the next build of `main`.
 
 **Never run an image older than the one that introduced `OWNER_USER_IDS`**
 against these ConfigMaps: it reads its allowlist under a name they no

@@ -39,7 +39,7 @@ CHROME_SHA256_LINUX_ARM64 := 8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac
 CHROME_SHA256_MAC_ARM64 := 24b1a428a745e8ec69b3d299af0f1ec33b2f8e6a34e19bffe723cbbacd718baa
 CHROME_SHA256_MAC_X64 := a15b97a52366001b9c59d74b1265e8e5d12f2dae29cbf8314af491fd0243ff40
 
-.PHONY: types types-check repeat-cases repeat-cases-check typed-cases typed-cases-check server-deps server-deps-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e test-cpu-limited
+.PHONY: types types-check repeat-cases repeat-cases-check typed-cases typed-cases-check server-deps server-deps-check cli install uninstall cli-all cli-check cli-test image smoke-image image-created web-install web-check e2e-browser web-e2e test-cpu-limited
 
 # types writes TYPES_FILE.
 types:
@@ -142,9 +142,18 @@ cli-test:
 image:
 	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --build-arg GIT_SHA=$(GIT_SHA) --tag $(IMAGE) .
 
-# smoke-image builds IMAGE and runs scripts/smoke-image.sh against it.
+# smoke-image builds IMAGE and runs scripts/smoke-image.sh against it, then
+# scripts/image-created.sh, as image-created does.
 smoke-image: image
 	scripts/smoke-image.sh $(IMAGE)
+	scripts/image-created.sh
+
+# image-created runs scripts/image-created.sh: the Dockerfile built twice
+# with the mainline build's pinned BuildKit, the second time as the next
+# commit's build, whose image must be the newer. It builds for this machine,
+# whatever PLATFORM says.
+image-created:
+	scripts/image-created.sh
 
 # The web app (web/). npm ci installs exactly the lockfile's packages and
 # runs none of their install scripts (web/.npmrc).

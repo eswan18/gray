@@ -188,13 +188,14 @@ func TestTheImageBuildsTheWebApp(t *testing.T) {
 			t.Errorf("Dockerfile: the Go stage copies %q from another stage", c)
 		}
 	}
-	// Each copied with --link, so that the web app's layer is cached by its
-	// files alone, not remade under every new binary.
+	// Each copied with --link, so that each layer is cached by its files
+	// alone, whatever is below it; the binary last
+	// (TestTheBinarysLayerIsTheImagesLast).
 	if got := runtime.args("COPY"); !slices.Equal(got, []string{
-		"--link --from=build /out/gray-server /app/gray-server",
 		"--link --from=web /src/web/dist /app/web",
+		"--link --from=build /out/gray-server /app/gray-server",
 	}) {
-		t.Errorf("Dockerfile: the runtime stage copies %q, want the server's binary and web/dist alone, each --link", got)
+		t.Errorf("Dockerfile: the runtime stage copies %q, want web/dist and then the server's binary, alone and each --link", got)
 	}
 	if got := runtime.args("ENV"); !slices.Equal(got, []string{"WEB_DIST=/app/web"}) {
 		t.Errorf("Dockerfile: the runtime stage's ENV is %q, want WEB_DIST=/app/web", got)

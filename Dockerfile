@@ -94,21 +94,28 @@ RUN go build -ldflags "-s -w -X main.version=${GIT_SHA}" -o /out/gray-server ./c
 FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:f21fdfe4ede467d9ea8a6caaec1f8381ea4502243a3e8bb1c43df80c6fbaaeae
 
 # Each COPY is --link: its layer is made apart from the layers below it, so
-# it is cached by what it copies alone. The binary changes with every commit
-# (GIT_SHA); without --link the web app's layer above it would be remade
-# every build too, unpacking the whole web stage (Node and its packages) to
-# copy the same files again.
-
-# Owned by root and read-only to the server's user: nothing in the image is
-# written at run time, and the cluster runs it with a read-only root file
-# system.
-COPY --link --from=build /out/gray-server /app/gray-server
+# it is cached by what it copies alone, whatever is below it.
 
 # The web app, which serve answers the app's pages from (internal/api's
 # fallback, webapp.go): the web stage's dist and nothing else of it. Owned
 # by root, readable by the server's user and writable by it nowhere.
 COPY --link --from=web /src/web/dist /app/web
 ENV WEB_DIST=/app/web
+
+# The server's binary is the last layer, because it is the one layer new for
+# every commit: it embeds GIT_SHA. BuildKit gives an image its last layer's
+# time as its created time, and staging's Image Updater
+# (k8s/argocd/image-updater.yaml) takes the newest build by exactly that.
+# Were the web app's layer last, the cache would keep it, time and all, for
+# every commit that leaves web/ alone: each such commit's image would have
+# the time of the build before, and staging would not take it.
+# TestTheBinarysLayerIsTheImagesLast holds the order, and
+# scripts/image-created.sh what BuildKit makes of it.
+#
+# Owned by root and read-only to the server's user: nothing in the image is
+# written at run time, and the cluster runs it with a read-only root file
+# system.
+COPY --link --from=build /out/gray-server /app/gray-server
 
 # The user is set here, not only in the manifests' securityContext, because
 # a preview's migrate initContainer (bifrost) gets no securityContext.
