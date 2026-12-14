@@ -163,6 +163,11 @@ last. Piped, nothing is cut. `gray ls --json` gives the server's tasks as
 they are, each note in its `description` and each done task's time in
 its `completed_at`.
 
+Images attached in the web app appear as lines of text in descriptions
+and comments, such as `![screen.png](/api/internal/images/<id>)`. Keep
+the whole line when editing a description to retain its image. Removing
+the line deletes the image.
+
 `gray show` on a repeating task ends with its track record: how many of
 its occurrences were done, skipped and missed in the last 30 and 365 days,
 counted since the task was made or since how it repeats last changed

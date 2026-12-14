@@ -53,6 +53,14 @@ type Row = {
 };
 
 const rows: Row[] = [
+  {
+    name: "uploadImage",
+    call: () => api.uploadImage({ data: "abc" }),
+    method: "POST",
+    path: "/api/internal/images",
+    kind: "once",
+    body: { data: "abc" },
+  },
   { name: "me", call: () => api.me(), method: "GET", path: "/api/v1/me", kind: "read" },
   {
     name: "updateMe",

@@ -413,6 +413,9 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 		if err != nil {
 			return err
 		}
+		if err := setImages(ctx, tx, id, nil, f.Description, false); err != nil {
+			return err
+		}
 		if err := store.AttachLabels(ctx, tx, id, projectID, labelIDs); err != nil {
 			return err
 		}
@@ -528,6 +531,11 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 			}
 			if err := store.UpdateTask(ctx, tx, id, f); err != nil {
 				return err
+			}
+			if patch.Description.Set {
+				if err := setImages(ctx, tx, id, nil, f.Description, true); err != nil {
+					return err
+				}
 			}
 		}
 		t, err = store.GetTask(ctx, tx, id)
@@ -654,7 +662,7 @@ type DeletedTask struct {
 	Project string
 }
 
-// DeleteTask soft-deletes the task ref names, and nothing else: its labels,
+// DeleteTask soft-deletes the task ref names and its images. Its labels,
 // comments and history stay, and are not found while it is deleted. It
 // returns the task as it read it in the delete's own transaction. A task
 // already deleted is NOT_FOUND "That task was deleted", as any reference to
@@ -671,6 +679,9 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (Del
 			return err
 		}
 		if err := store.DeleteTask(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := store.DeleteTaskImages(ctx, tx, id); err != nil {
 			return err
 		}
 		d = DeletedTask{ID: t.ID, Title: t.Title, Project: t.ProjectName}

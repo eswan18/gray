@@ -16,6 +16,8 @@ import { fieldMessage } from "@/features/task/fields/field-save";
 import { describeFailure, messageOf, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { Linkified } from "@/lib/linkify";
+import { Images, useImages } from "@/features/task/images";
+import { splitImages, withImages } from "@/lib/images";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";
@@ -30,6 +32,16 @@ const NAMES = ["body"] as const;
 /** Who wrote a comment, as the panel says it: the signed-in user, or someone else (the API names no one else in version 1). */
 function author(c: Comment, me: User): string {
   return c.author_id === me.id ? "You" : "Another member";
+}
+
+function CommentBody({ body }: { body: string }) {
+  const { text, images } = splitImages(body);
+  return (
+    <>
+      {text && <Linkified text={text} />}
+      <Images images={images} />
+    </>
+  );
 }
 
 /**
@@ -79,7 +91,7 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
                 <time dateTime={c.created_at}>{timestampText(c.created_at, me.timezone)}</time>
               </p>
               <div className="min-w-0 text-body">
-                <Linkified text={c.body} />
+                <CommentBody body={c.body} />
               </div>
             </li>
           ))}
@@ -133,7 +145,19 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
     draft.keep(next, "");
   };
 
+  const attachments = useImages(
+    text,
+    (value) => {
+      update(value);
+      setProblem(undefined);
+    },
+    "comment",
+    phone,
+    add.isPending,
+  );
+
   const send = () => {
+    if (attachments.busy) return;
     const sent = current.current;
     const body = sent.trim();
     if (body === "") return setProblem(BLANK_COMMENT);
@@ -147,6 +171,19 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
         .then((added) => {
           // What was sent goes; anything typed since stays, as a draft.
           if (current.current === sent) update("");
+          else {
+            // Sent images now belong to this comment alone. Keep any new draft.
+            const used = new Set(splitImages(sent).images.map((image) => image.src));
+            if (used.size) {
+              const draft = splitImages(current.current);
+              update(
+                withImages(
+                  draft.text,
+                  draft.images.filter((image) => !used.has(image.src)),
+                ),
+              );
+            }
+          }
           // Changed each time, so that a second comment is said again.
           setSaid((was) => (was === "Comment added" ? "Comment added." : "Comment added"));
           qc.setQueryData<Comment[]>(keys.comments(task.id), (list) =>
@@ -180,18 +217,20 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
 
   const described = problem ? errorId : undefined;
   return (
-    <div className="flex flex-col items-stretch gap-2">
+    <div
+      {...attachments.drop}
+      className={cn(
+        "flex flex-col items-stretch gap-2",
+        attachments.dragging && "rounded-lg bg-chip ring-2 ring-control",
+      )}
+    >
       <textarea
         aria-label="Add a comment"
         placeholder="Add a comment…"
         rows={phone ? 2 : 1}
-        value={text}
+        {...attachments.input}
         aria-invalid={problem ? true : undefined}
         aria-describedby={described}
-        onChange={(e) => {
-          update(e.target.value);
-          setProblem(undefined);
-        }}
         onKeyDown={onKeyDown}
         className={cn(
           control,
@@ -200,6 +239,7 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
           phone ? "min-h-11 rounded-lg p-3" : "min-h-8 py-[5px]",
         )}
       />
+      {attachments.previews}
       {problem && (
         <p id={errorId} role="alert" className="text-small text-warn">
           {problem}
@@ -209,15 +249,19 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
       <span role="status" className="sr-only">
         {said}
       </span>
-      <Button
-        variant="plain"
-        size={layout}
-        onClick={send}
-        {...(add.isPending ? { "aria-disabled": true as const } : {})}
-        className="self-end"
-      >
-        Add comment
-      </Button>
+      <div className="flex items-center justify-between">
+        {attachments.button}
+        <Button
+          variant="plain"
+          size={layout}
+          disabled={attachments.busy}
+          onClick={send}
+          {...(add.isPending ? { "aria-disabled": true as const } : {})}
+          className="self-end"
+        >
+          Add comment
+        </Button>
+      </div>
     </div>
   );
 }

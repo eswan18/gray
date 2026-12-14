@@ -54,6 +54,7 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 	ids := map[string]uuid.UUID{
 		"/api/v1/projects/": project.ID, "/api/v1/labels/": label.ID,
 		"/api/v1/filters/": filter.ID, "/api/v1/comments/": comment.ID,
+		"/api/internal/images/":   u.upload(t).ID,
 		"/api/internal/projects/": project.ID, "/api/internal/access/": access[0].ID,
 	}
 	bodies := map[string]any{http.MethodPatch: `{}`, http.MethodPost: `{"name":"x"}`}
@@ -79,7 +80,7 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 			checked++
 		}
 	}
-	assert.Equal(t, 14*3, checked, "every route with an id, in each other form")
+	assert.Equal(t, 15*3, checked, "every route with an id, in each other form")
 	assert.Equal(t, access, listOf[webwire.AccountAccess](t, owner.do(http.MethodGet, "/api/internal/access", nil)),
 		"no decision was made")
 
@@ -130,6 +131,8 @@ var bodyFor = map[string]string{
 	"POST /api/v1/filters/validate":     `{"where":"true"}`,
 	"PATCH /api/v1/filters/{id}":        `{}`,
 	"POST /api/v1/feedback":             `{"kind":"bug","message":"x"}`,
+	"POST /api/internal/images":         `{"data":"x"}`,
+	"GET /api/internal/images/{id}":     "",
 	"POST /api/internal/errors": `{"kind":"error","name":"","message":"","stack":"","screen":"","layout":"",` +
 		`"reference":""}`,
 	"POST /api/internal/session/renew":        ``,

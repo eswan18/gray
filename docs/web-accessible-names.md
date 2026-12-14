@@ -140,6 +140,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   return is a new line. Over 20,000 characters it is invalid and
   described by "A description is at most 20,000 characters.", a
   `role="alert"`. Escape in the desktop's leaves it.
+- The button "Attach image to details" opens a file picker. On desktop
+  it follows "Add" when More is closed. With More open or on a phone it
+  follows "More". Image previews work as in the task panel.
 - Quick add's "More" holds the fields "Due date" and "Due time" (in the
   group "Due") and "Project" (a native select), and the group "Labels" of
   checkboxes, each named by its label. The select's last option is "New
@@ -456,6 +459,10 @@ so that the title is heard once.
   description".
 - Comments: heading "Comments", field "Add a comment", button "Add
   comment".
+- The buttons "Attach image to description" and "Attach image to comment"
+  open a file picker. "Uploading image…" is a status and a failed upload
+  is an alert. Each preview has a "Remove <filename>" button. Previews
+  and saved images are links named "Open <filename> in a new tab".
 
 ## A new project or label
 

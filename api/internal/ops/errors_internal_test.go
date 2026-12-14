@@ -187,7 +187,7 @@ func TestMappedConstraintsExist(t *testing.T) {
 		SELECT c.conname FROM pg_constraint c
 		JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace
 		WHERE n.nspname = 'gray' AND c.contype = 'c'
-		  AND r.relname IN ('users', 'projects', 'tasks', 'labels', 'task_labels', 'comments', 'filters')`)
+		  AND r.relname IN ('users', 'projects', 'tasks', 'labels', 'task_labels', 'comments', 'filters', 'images')`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -228,6 +228,7 @@ func TestEachMappedConstraintNamesItsOwnField(t *testing.T) {
 		return column
 	}
 	subjectOf := map[string]string{
+		"images_data":                          "data",
 		"tasks_repeating_needs_due_date":       "due_date",
 		"tasks_repeating_needs_repeat_mode":    "repeat_mode",
 		"tasks_repeat_mode_repeating_only":     "repeat_mode",

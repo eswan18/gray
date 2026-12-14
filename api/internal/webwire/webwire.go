@@ -166,7 +166,7 @@ type AccessDecision struct {
 // A test fails when an exported struct of this package is missing.
 func Types() []any {
 	return []any{AccessDecision{}, AccessRequestCreate{}, AccountAccess{}, ErrorReport{}, Home{}, HomeDay{},
-		HomeSection{}, OpenCount{}, OwnAccess{}, ProjectHome{}}
+		HomeSection{}, ImageRef{}, ImageUpload{}, OpenCount{}, OwnAccess{}, ProjectHome{}}
 }
 
 // MarshalJSON encodes h with a nil Sections or OpenCounts as [], since no
@@ -204,4 +204,14 @@ func (s HomeSection) MarshalJSON() ([]byte, error) {
 		p.Days = []HomeDay{}
 	}
 	return json.Marshal(p)
+}
+
+// ImageUpload is the base64-encoded raster for POST /api/internal/images.
+type ImageUpload struct {
+	Data string `json:"data"`
+}
+
+// ImageRef identifies the private draft returned by an upload.
+type ImageRef struct {
+	ID uuid.UUID `json:"id"`
 }

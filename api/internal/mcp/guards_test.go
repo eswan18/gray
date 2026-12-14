@@ -161,6 +161,8 @@ func TestSchemas(t *testing.T) {
 // notInMCP are the exported methods of *ops.Ops that no tool calls, each
 // with why.
 var notInMCP = map[string]string{
+	"UploadImage":    "image uploads belong to the web editor",
+	"GetImage":       "the web app reads image bytes, tools read the text references",
 	"UpdateComment":  "comments are not edited here, in version 1 (the owner's decision)",
 	"DeleteComment":  "comments are not deleted here, in version 1 (the owner's decision)",
 	"UpdateMe":       "settings are not changed here, in version 1 (the owner's decision)",

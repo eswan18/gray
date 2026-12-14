@@ -818,6 +818,8 @@ describe("focus", () => {
     await user.keyboard("{Enter}");
     expect(more()).toHaveAttribute("aria-expanded", "true");
     await user.tab();
+    expect(screen.getByRole("button", { name: "Attach image to details" })).toHaveFocus();
+    await user.tab();
     expect(dueDate()).toHaveFocus();
     await user.keyboard("2026-12-04");
     await user.tab();

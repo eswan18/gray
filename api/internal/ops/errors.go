@@ -129,6 +129,8 @@ var uniqueFields = map[string]fieldError{
 // but if it happens the caller still gets a field, never a constraint name.
 // TestMappedConstraintsExist checks the names against the schema.
 var checkFields = map[string]fieldError{
+	"images_data":                       {"data", "Invalid image data"},
+	"images_media_type":                 {"media_type", "Unsupported image format"},
 	"users_timezone_check":              {"timezone", "not a recognised timezone"},
 	"users_new_task_repeat_mode_check":  {"new_task_repeat_mode", "new_task_repeat_mode must be schedule, after_today or from_completion"},
 	"users_new_task_overdue_mode_check": {"new_task_overdue_mode", "new_task_overdue_mode must be stay, bump_today, bump_next or expire"},

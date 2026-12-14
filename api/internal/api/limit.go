@@ -38,10 +38,8 @@ const (
 // httpx.MaxBodyBytes of a user's bodies in memory, each within
 // bodyReadTimeout. The timeout matches requestWait: a request spends at
 // most 2 seconds on each wait before it does any work, well inside its
-// 10-second deadline, and 2 seconds is still ample for the bodies Gray
-// takes, whose largest real one, a 20,000-character description, is under
-// 100 KB, under half a megabit a second; even a whole MiB needs only about
-// four.
+// 10-second deadline. An image upload can approach the full MiB, which
+// takes an upstream connection of about four megabits a second.
 const (
 	maxBodiesPerUser = 4
 	bodyReadTimeout  = 2 * time.Second

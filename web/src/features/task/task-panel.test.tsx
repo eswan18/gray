@@ -530,7 +530,7 @@ describe("on a phone", () => {
     });
     await settle(loaded);
     const small = (within: HTMLElement = sheet()) =>
-      [...within.querySelectorAll<HTMLElement>("button, input, select, textarea")]
+      [...within.querySelectorAll<HTMLElement>("button, input:not([hidden]), select, textarea")]
         .filter((el) => !/\b(?:size|min-h)-(?:1[1-9]|[2-9]\d)\b/.test(el.className))
         .map((el) => el.getAttribute("aria-label") ?? el.textContent);
     expect(small()).toEqual([]);

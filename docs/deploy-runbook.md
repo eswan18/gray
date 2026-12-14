@@ -1885,6 +1885,14 @@ Then `gcloud storage ls -l "gs://$(backup_bucket)/"` lists the dump, at
 that size. Delete the job when you have read it:
 `kubectl -n gray-prod delete job gray-backup-first`.
 
+Watch the logged dump size as people upload images. The dump includes
+`gray.images`, both saved images and private drafts. The backup job has
+128 MiB of memory-backed scratch space for the whole database. The 32 MiB
+upload quota applies separately to each user's visible images. Review
+the volume and container memory limits well before the dump approaches
+128 MiB. Expired drafts stop being served after 24 hours and release their
+bytes on the author's next upload.
+
 **If it fails,** the failing container's log ends
 `level=ERROR msg="backup: dump failed"` or `msg="backup: upload failed"`,
 with what came before it saying why. The job tries three times, so it

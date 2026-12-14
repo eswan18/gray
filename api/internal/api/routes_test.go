@@ -40,6 +40,8 @@ var wantRoutes = []row{
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
 	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
 	{"GET", "/api/internal/projects/{id}/home", api.User, "gray:read", "ProjectHome"},
+	{"POST", "/api/internal/images", api.User, "gray:write", "UploadImage"},
+	{"GET", "/api/internal/images/{id}", api.User, "gray:read", "GetImage"},
 	{"POST", "/api/internal/errors", api.User, "gray:write", "report: an error the web app met"},
 	{"GET", "/api/internal/access/mine", api.Applicant, "", "auth: OwnStanding"},
 	{"POST", "/api/internal/access/mine", api.Applicant, "", "auth: RequestAccess"},
@@ -136,9 +138,9 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 
 	// The web app's own routes, under /api/internal, only read: its writes
 	// go through the public API. The exceptions are the web app's alone:
-	// its report of an error it met, and access, which no other client
+	// its image uploads, error reports and access, which no other client
 	// asks for or decides.
-	writes := []string{"POST /api/internal/errors", "POST /api/internal/access/mine",
+	writes := []string{"POST /api/internal/images", "POST /api/internal/errors", "POST /api/internal/access/mine",
 		"POST /api/internal/access/{id}/decision"}
 	for _, r := range api.Routes() {
 		if strings.HasPrefix(r.Path, "/api/internal/") && r.Access != api.SessionRenewal {

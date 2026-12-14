@@ -50,7 +50,10 @@ func (o *Ops) CreateComment(ctx context.Context, userID uuid.UUID, ref string, i
 			return err
 		}
 		c, err = store.CreateComment(ctx, tx, taskID, body)
-		return err
+		if err != nil {
+			return err
+		}
+		return setImages(ctx, tx, taskID, &c.ID, &c.Body, false)
 	})
 	if err != nil {
 		return wire.Comment{}, o.failTask(ctx, "create comment", err)
@@ -79,6 +82,10 @@ func (o *Ops) UpdateComment(ctx context.Context, userID, commentID uuid.UUID, pa
 		var err error
 		if patch.Body.Set {
 			c, err = store.EditComment(ctx, tx, commentID, body)
+			if err != nil {
+				return err
+			}
+			return setImages(ctx, tx, c.TaskID, &c.ID, &c.Body, true)
 		} else {
 			c, err = store.GetOwnComment(ctx, tx, commentID)
 		}
@@ -94,7 +101,10 @@ func (o *Ops) UpdateComment(ctx context.Context, userID, commentID uuid.UUID, pa
 // comment is NOT_FOUND.
 func (o *Ops) DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error {
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		return store.DeleteComment(ctx, tx, commentID)
+		if err := store.DeleteComment(ctx, tx, commentID); err != nil {
+			return err
+		}
+		return store.DeleteCommentImages(ctx, tx, commentID)
 	})
 	if err != nil {
 		return o.fail(ctx, "delete comment", err)

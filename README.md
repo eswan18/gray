@@ -294,14 +294,33 @@ shows chips under the field for the due date, the priority and the label, each
 with a × that keeps its words in the title instead, and Enter adds what
 the chips show. A label may be typed `#health` as well as `+health`.
 Once the title has a word, a "Details" field under it (Tab reaches it)
-takes the task's description as plain text, read by nothing; Enter there
-adds the task too, and Shift+Enter starts a new line (on a phone, return
+takes the task's description. Only the title is scanned for dates, labels
+and other shortcuts. Enter in Details adds the task too, and Shift+Enter starts a new line (on a phone, return
 starts a new line and Add adds).
 
-A task's description shows as markdown: emphasis, code, lists and task
-lists, quotes, headings, tables and links, each line break kept as one.
-Raw HTML in it shows as its text, only `http` and `https` addresses
-become links, and no image is ever loaded.
+A task's description supports Markdown, including emphasis, code, lists,
+task lists, quotes, headings, tables and links. Line breaks stay in place.
+Comments use plain text. Raw HTML appears as text, and only `http` and
+`https` addresses become links. Gray never loads remote images.
+
+### Adding screenshots and photos
+
+Paste a screenshot, drop an image file, or use the image button in
+Details, a task description or a comment. A comment can be just an image.
+Titles stay text-only. Remove a preview with its × before saving. Saved
+images appear below the text and open at full size in a new tab. To remove
+one from a description, edit the description, click × and save.
+
+Each description or comment can hold up to eight images. Gray accepts PNG,
+JPEG, WebP and GIF files up to 20 MiB each. The browser makes a still image
+up to 720 KiB, reducing quality or dimensions if needed. The filename is
+visible to readers. Each uploader has 32 MiB for drafts and saved images
+they can still access.
+
+Until you save, only you can see the upload. Unsaved uploads expire after
+24 hours. Saving gives access to everyone who can see the task. Moving the
+task changes who can see its images too. Removing an image or deleting its
+comment, task or project makes the old image link stop working.
 
 ### Who may use Gray
 

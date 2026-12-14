@@ -108,8 +108,8 @@ type DeletedProject struct {
 
 // DeleteProject soft-deletes a live project the caller is a member of. The
 // caller's personal project cannot be deleted (VALIDATION_ERROR), and is
-// refused before anything is counted. Only the project row is deleted; its
-// labels, tasks and comments are then not found, because their project is.
+// refused before anything is counted. The project's images are retired.
+// Its labels, tasks and comments then read as missing through the project.
 // It returns the project and what it held, read in the delete's own
 // transaction.
 func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) (DeletedProject, error) {
@@ -129,6 +129,9 @@ func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) (D
 			return err
 		}
 		if err := store.DeleteProject(ctx, tx, projectID); err != nil {
+			return err
+		}
+		if err := store.DeleteProjectImages(ctx, tx, projectID); err != nil {
 			return err
 		}
 		d = DeletedProject{ID: p.ID, Name: p.Name, OpenTasks: open, DoneTasks: done, Labels: labels}

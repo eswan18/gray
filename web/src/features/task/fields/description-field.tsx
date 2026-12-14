@@ -5,6 +5,8 @@ import { fieldDraft } from "@/features/task/fields/field-draft";
 import { useEditorFocus, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { MarkdownText } from "@/slots/markdown";
+import { Images, useImages } from "@/features/task/images";
+import { splitImages } from "@/lib/images";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";
@@ -23,10 +25,9 @@ const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
  * (lib/markdown.tsx, through slots/markdown.tsx): emphasis, code, lists,
  * task lists, quotes, headings, rules, tables and links, each line break
  * kept as one, built as React elements, never HTML; raw HTML in it shows
- * as text, a link is made only of an http or https URL, and no image is
- * loaded. Its headings are at the level of the panel's sections (Comments'),
- * under the task's title. A
- * button edits it ("Add a description" when there is none) in a textarea:
+ * as text, and only uploaded images appear below it. Its headings are
+ * at the level of the panel's sections (Comments'), under the task's
+ * title. A button edits it ("Add a description" when there is none):
  * Ctrl+Enter or Cmd+Enter, Save, or leaving the editor saves it, an empty
  * one as null; over 20,000 characters shows the message and sends nothing;
  * Escape or Cancel sends nothing. What is typed is kept as a draft until
@@ -52,6 +53,18 @@ export function DescriptionField({
   const live = useRef(editing);
   useEditorFocus(editing, valueRef, editorRef);
 
+  const phone = layout === "phone";
+  const saved = splitImages(task.description ?? "");
+  const attachments = useImages(
+    editing ? text : (task.description ?? ""),
+    (value) => {
+      setText(value);
+      setProblem(undefined);
+      draft.keep(value, task.description ?? "");
+    },
+    "description",
+    phone,
+  );
   const open = () => {
     live.current = true;
     setText(draft.read() || (task.description ?? ""));
@@ -60,26 +73,50 @@ export function DescriptionField({
   };
   const close = () => {
     live.current = false;
+    attachments.cancel();
     draft.close();
     setProblem(undefined);
     setEditing(false);
   };
   const commit = () => {
-    if (!live.current) return;
+    if (!live.current || attachments.busy) return;
     const description = text.trim() === "" ? null : text;
     if (description === task.description) return close();
     if (description !== null && [...description].length > MAX_DESCRIPTION) {
       return setProblem(LONG_DESCRIPTION);
     }
     close();
-    send({ description });
+    send({ description }, () => {
+      // An expired or removed image can invalidate the whole edit. Keep
+      // the draft ready to fix unless another edit is already in progress.
+      if (
+        live.current ||
+        !valueRef.current ||
+        !description ||
+        !splitImages(description).images.length
+      )
+        return;
+      draft.keep(description, task.description ?? "");
+      live.current = true;
+      setText(description);
+      setEditing(true);
+    });
   };
 
   const message = problem ?? error;
   const described = message ? errorId : undefined;
-  const phone = layout === "phone";
   return (
-    <div className="flex min-w-0 flex-col items-start gap-1.5">
+    <div
+      {...attachments.drop}
+      onDrop={(e) => {
+        if (!editing && e.dataTransfer.files.length) open();
+        attachments.drop.onDrop(e);
+      }}
+      className={cn(
+        "flex min-w-0 flex-col items-start gap-1.5",
+        attachments.dragging && "rounded-lg bg-chip ring-2 ring-control",
+      )}
+    >
       {editing ? (
         // Escape cancels, and focus leaving the editor saves: the listeners
         // hear the textarea and the buttons, the editor's only controls.
@@ -99,15 +136,10 @@ export function DescriptionField({
         >
           <textarea
             aria-label="Description"
-            value={text}
+            {...attachments.input}
             rows={4}
             aria-invalid={message ? true : undefined}
             aria-describedby={described}
-            onChange={(e) => {
-              setText(e.target.value);
-              setProblem(undefined);
-              draft.keep(e.target.value, task.description ?? "");
-            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -119,19 +151,28 @@ export function DescriptionField({
               "w-full resize-y px-2 py-1.5 text-body [field-sizing:content] min-h-24",
             )}
           />
-          <div className="flex items-center gap-2">
-            <Button variant="plain" size={layout} onMouseDown={keepFocus} onClick={commit}>
+          {attachments.previews}
+          <div className="flex w-full items-center gap-2">
+            <Button
+              variant="plain"
+              size={layout}
+              disabled={attachments.busy}
+              onMouseDown={keepFocus}
+              onClick={commit}
+            >
               Save
             </Button>
             <Button variant="ghost" size={layout} onMouseDown={keepFocus} onClick={close}>
               Cancel
             </Button>
+            <div className="ml-auto">{attachments.button}</div>
           </div>
         </div>
       ) : task.description ? (
         <>
           <div data-description className="min-w-0 self-stretch text-body">
-            <MarkdownText text={task.description} headingLevel={phone ? 2 : 3} />
+            {saved.text && <MarkdownText text={saved.text} headingLevel={phone ? 2 : 3} />}
+            <Images images={saved.images} />
           </div>
           <Button
             ref={valueRef}

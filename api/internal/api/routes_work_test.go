@@ -543,6 +543,13 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			u.do(http.MethodPost, path("feedback"), map[string]string{"kind": "bug", "message": "x"}).
 				requireError(t, http.StatusServiceUnavailable, "UNKNOWN_ERROR", "Reports are turned off on this server.")
 		},
+		"POST /api/internal/images": func(t *testing.T) {
+			image := u.upload(t)
+			assert.NotEqual(t, uuid.Nil, image.ID)
+		},
+		"GET /api/internal/images/{id}": func(t *testing.T) {
+			u.checkImage(t, u.upload(t))
+		},
 		"POST /api/internal/errors": func(t *testing.T) {
 			env := u.do(http.MethodPost, "/api/internal/errors", map[string]string{"kind": "x", "name": "", "message": "",
 				"stack": "", "screen": "", "layout": "", "reference": ""}).

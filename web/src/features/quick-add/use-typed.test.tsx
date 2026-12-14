@@ -259,6 +259,8 @@ it("keeps every chip's × reachable by the keyboard, after More and Add", async 
   await user.tab();
   expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
   await user.tab();
+  expect(screen.getByRole("button", { name: "Attach image to details" })).toHaveFocus();
+  await user.tab();
   expect(keepButton("due tom 2pm")).toHaveFocus();
   await user.tab();
   expect(keepButton("p2")).toHaveFocus();
