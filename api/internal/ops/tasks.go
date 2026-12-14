@@ -544,6 +544,9 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 	if err != nil {
 		return wire.Task{}, o.failTask(ctx, "update task", err)
 	}
+	if patch.Description.Set {
+		o.cleanImages(ctx, userID)
+	}
 	return t, nil
 }
 
@@ -690,6 +693,7 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (Del
 	if err != nil {
 		return DeletedTask{}, o.failTask(ctx, "delete task", err)
 	}
+	o.cleanImages(ctx, userID)
 	return d, nil
 }
 

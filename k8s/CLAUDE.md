@@ -50,6 +50,11 @@ commands that check these manifests in its "Commands";
   value other than staging's, it also goes in bifrost's registry entry for
   `gray`, under `env`. Every key a manifest sets must be one `config.Load`
   reads; `TestEnvironmentVariablesAreOnesTheServerReads` fails otherwise.
+- `IMAGE_BUCKET` is the environment's private bucket, accessed via the
+  application service account's Workload Identity. Bifrost previews
+  inherit staging's ConfigMap. `config.Load` clears the bucket on preview
+  origins (`TestPreviewConfigLoads`). Never give a preview access to a
+  deployed environment's bucket.
 - `MCP_RESOURCE_URL` is the environment's `APP_BASE_URL` followed by
   `/mcp`, and its resource is registered in both identity databases
   (`docs/deploy-runbook.md`, "MCP: register, connect, check");

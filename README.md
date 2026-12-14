@@ -177,6 +177,7 @@ error quotes a secret. There is no `.env` loading.
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
 | `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
 | `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
+| `IMAGE_BUCKET` | staging and production | | Name of the private GCS bucket for task images. The server uses Application Default Credentials. Local development without a bucket and Bifrost previews keep their images in their own database. |
 | `SENTRY_DSN`, `SENTRY_DSN_FILE` | no | | Where feedback and error reports go (Sentry), or a file holding it, as a mounted secret provides it; at most one. Neither, an unreadable file or a DSN that is not `https://KEY@HOST/PROJECT` turns reporting off and the server starts as before (see "What leaves your browser and the server"). The DSN is secret |
 
 `GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
@@ -314,13 +315,20 @@ one from a description, edit the description, click × and save.
 Each description or comment can hold up to eight images. Gray accepts PNG,
 JPEG, WebP and GIF files up to 20 MiB each. The browser makes a still image
 up to 720 KiB, reducing quality or dimensions if needed. The filename is
-visible to readers. Each uploader has 32 MiB for drafts and saved images
-they can still access.
+visible to readers. In staging and production each uploader has 256 MiB
+for drafts and saved images they can still access. Local databases and
+previews without a bucket have a 32 MiB allowance per uploader.
 
 Until you save, only you can see the upload. Unsaved uploads expire after
 24 hours. Saving gives access to everyone who can see the task. Moving the
 task changes who can see its images too. Removing an image or deleting its
 comment, task or project makes the old image link stop working.
+
+Staging and production store the images in separate private Google Cloud
+Storage buckets. The database records the attachment and its permissions.
+Deleted files remain recoverable by an operator for 90 days in production
+and seven days in staging. See [the runbook](docs/deploy-runbook.md#task-image-storage)
+for setup and recovery.
 
 ### Who may use Gray
 

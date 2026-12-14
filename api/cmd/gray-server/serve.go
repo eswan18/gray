@@ -21,6 +21,7 @@ import (
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/filter/pgparse"
 	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/imagebucket"
 	"github.com/eswan18/gray/api/internal/migrate"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/report"
@@ -239,7 +240,14 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 		return err
 	}
 
-	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), cfg, api.BuildVersion(version),
+	var bucket ops.ImageBucket
+	if cfg.ImageBucket != "" {
+		bucket, err = imagebucket.New(ctx, cfg.ImageBucket)
+		if err != nil {
+			return fmt.Errorf("refusing to start: %w", err)
+		}
+	}
+	handler := api.Handler(ops.NewWithImages(pool, bucket), auth.New(cfg, pool, opts.identity), cfg, api.BuildVersion(version),
 		api.Reports(opts.reporter))
 	listen := opts.listen
 	if listen == nil {

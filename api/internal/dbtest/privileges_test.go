@@ -66,7 +66,7 @@ func TestAppRoleCannotWriteMemberships(t *testing.T) {
 // owner's decision alone: whose row it is, its username and its note are
 // never rewritten.
 var appUpdatableColumns = map[string][]string{
-	"images":         {"task_id", "comment_id", "deleted_at"},
+	"images":         {"task_id", "comment_id", "deleted_at", "purged_at"},
 	"account_access": {"standing", "grant_reason", "decided_at"},
 	"users": {"display_name", "timezone", "new_task_repeat_mode",
 		"new_task_overdue_mode", "deleted_at", "username"},
@@ -95,7 +95,7 @@ func TestAppRoleUpdatableColumns(t *testing.T) {
 // An account asks for access with its own id, its username and a note; its
 // standing is the default, pending, which the INSERT policy requires.
 var appInsertableColumns = map[string][]string{
-	"images":          {"created_by", "media_type", "data"},
+	"images":          {"created_by", "media_type", "data", "object_size"},
 	"account_access":  {"idp_user_id", "username", "note"},
 	"users":           nil,
 	"projects":        nil,

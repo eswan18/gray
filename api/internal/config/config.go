@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -94,6 +95,8 @@ type Config struct {
 	Host string
 	// WebDist (WEB_DIST, default ./web/dist) is the built web app.
 	WebDist string
+	// ImageBucket names the private Cloud Storage bucket for this deployment.
+	ImageBucket string
 	// SentryDSN (SENTRY_DSN, optional, secret) is where the server sends
 	// its errors, the browser's and people's feedback. SentryDSNFile
 	// (SENTRY_DSN_FILE, optional, a path, not secret) names a file holding
@@ -131,6 +134,8 @@ const (
 	MinDatabaseMaxConns     = 8
 	MaxDatabaseMaxConns     = 1000
 )
+
+var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 
 // Load reads the environment through getenv, which is os.Getenv in the
 // server and a map in tests. Every value is trimmed of surrounding white
@@ -176,6 +181,7 @@ func Load(getenv func(string) string) (Config, error) {
 		Env:             orDefault(get("ENV"), "local"),
 		Host:            get("HOST"),
 		WebDist:         orDefault(get("WEB_DIST"), "./web/dist"),
+		ImageBucket:     get("IMAGE_BUCKET"),
 		SentryDSN:       get("SENTRY_DSN"),
 		SentryDSNFile:   get("SENTRY_DSN_FILE"),
 		Port:            3000,
@@ -198,6 +204,17 @@ func Load(getenv func(string) string) (Config, error) {
 		if problem != "" {
 			c.MCPResourceURL, c.mcpProblem = "", problem
 		}
+	}
+
+	// Bifrost copies staging's ConfigMap to previews. Never use its bucket
+	// in a preview, whose database is a separate branch.
+	staging := strings.EqualFold(c.Env, "staging")
+	if staging && strings.HasSuffix(c.AppBaseURL, ".preview.footstrike.run") {
+		c.ImageBucket = ""
+	} else if c.ImageBucket == "" && (staging || c.Production) {
+		problems = append(problems, "IMAGE_BUCKET is required in staging and production")
+	} else if c.ImageBucket != "" && !bucketName.MatchString(c.ImageBucket) {
+		problems = append(problems, "IMAGE_BUCKET must be a bucket name with lowercase letters, digits or hyphens")
 	}
 
 	if c.SentryDSN != "" && c.SentryDSNFile != "" {
@@ -429,10 +446,10 @@ func (c Config) String() string {
 	}
 	return fmt.Sprintf("config.Config{DatabaseURL:%s, IDPBaseURL:%q, IDPPublicURL:%q, IDPAudience:%q, "+
 		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, MCPResourceURL:%q, CLIClientID:%q, OwnerUserIDs:[%s], "+
-		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, SentryDSNFile:%q, Port:%d, DatabaseMaxConns:%d, Production:%t}",
+		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, ImageBucket:%q, SentryDSN:%s, SentryDSNFile:%q, Port:%d, DatabaseMaxConns:%d, Production:%t}",
 		quoteSecret(c.DatabaseURL), c.IDPBaseURL, c.IDPPublicURL, c.IDPAudience,
 		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.MCPResourceURL, c.CLIClientID, strings.Join(ids, " "),
-		c.Env, c.LogLevel, c.Host, c.WebDist, quoteSecret(c.SentryDSN), c.SentryDSNFile, c.Port, c.DatabaseMaxConns, c.Production)
+		c.Env, c.LogLevel, c.Host, c.WebDist, c.ImageBucket, quoteSecret(c.SentryDSN), c.SentryDSNFile, c.Port, c.DatabaseMaxConns, c.Production)
 }
 
 // Format makes every fmt verb, %d and %#v included, print String, so no
@@ -463,6 +480,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("log_level", c.LogLevel),
 		slog.String("host", c.Host),
 		slog.String("web_dist", c.WebDist),
+		slog.String("image_bucket", c.ImageBucket),
 		slog.String("sentry_dsn", secret(c.SentryDSN)),
 		slog.String("sentry_dsn_file", c.SentryDSNFile),
 		slog.Int("port", c.Port),

@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"regexp"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eswan18/gray/api/internal/imagebucket"
 	"github.com/eswan18/gray/api/internal/store"
 )
 
@@ -49,38 +52,127 @@ func decodeImage(ctx context.Context, encoded string) (string, []byte, error) {
 	return "image/" + kind, data, nil
 }
 
+// ImageBucket is the private object store used in staging and production.
+// Storage errors must never contain request content or credentials.
+type ImageBucket interface {
+	Put(context.Context, uuid.UUID, string, []byte) error
+	Get(context.Context, uuid.UUID, int) ([]byte, error)
+	Delete(context.Context, uuid.UUID) error
+}
+
 func (o *Ops) UploadImage(ctx context.Context, userID uuid.UUID, encoded string) (uuid.UUID, error) {
 	mediaType, data, err := decodeImage(ctx, encoded)
 	if err != nil {
 		return uuid.Nil, err
 	}
+	// Reserve the quota and a database-generated name first. The draft
+	// ID is private and isn't sent to the browser until the upload works.
+	inline, quota := data, 32
+	var objectSize *int
+	if o.images != nil {
+		size := len(data)
+		inline, objectSize, quota = nil, &size, 256
+	}
 	var id uuid.UUID
 	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		var err error
-		id, err = store.CreateImage(ctx, tx, mediaType, data)
+		id, err = store.CreateImage(ctx, tx, mediaType, inline, objectSize, quota<<20)
 		return err
 	})
 	if errors.Is(err, store.ErrImageQuota) {
-		return uuid.Nil, Validation("Your 32 MiB of image storage is full. Remove an image and try again.", nil)
+		return uuid.Nil, Validation(fmt.Sprintf("Your %d MiB of image storage is full. Remove an image and try again.", quota), nil)
 	}
 	if err != nil {
 		return uuid.Nil, o.fail(ctx, "upload image", err)
+	}
+	if o.images != nil {
+		if err := o.images.Put(ctx, id, mediaType, data); err != nil {
+			o.logger().ErrorContext(ctx, "image upload failed", "error", err)
+			// Even if the browser has gone away, release this reservation.
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if e := o.pool.WithUser(cleanup, userID, func(tx pgx.Tx) error {
+				return store.AbortImage(cleanup, tx, id, errors.Is(err, imagebucket.ErrExists))
+			}); e != nil {
+				o.fail(cleanup, "retire failed upload", e)
+			}
+			o.cleanImages(cleanup, userID)
+			return uuid.Nil, Unknown()
+		}
+		o.cleanImages(ctx, userID)
 	}
 	return id, nil
 }
 
 func (o *Ops) GetImage(ctx context.Context, userID, id uuid.UUID) (string, []byte, error) {
-	var mediaType string
-	var data []byte
+	var i store.Image
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		var err error
-		mediaType, data, err = store.GetImage(ctx, tx, id)
+		i, err = store.GetImage(ctx, tx, id)
 		return err
 	})
 	if err != nil {
 		return "", nil, o.fail(ctx, "get image", err)
 	}
-	return mediaType, data, nil
+	if i.ObjectSize == 0 {
+		return i.MediaType, i.Inline, nil
+	}
+	if o.images == nil {
+		// A preview may have inherited object references from staging.
+		return "", nil, NotFound()
+	}
+	data, err := o.images.Get(ctx, id, i.ObjectSize)
+	if err != nil {
+		o.logger().ErrorContext(ctx, "image read failed", "error", err)
+		return "", nil, Unknown()
+	}
+	return i.MediaType, data, nil
+}
+
+// cleanImages runs only after commit. Removed images are already inaccessible.
+// Bound the work on a request and retry unfinished deletes on the caller's
+// next upload, edit or deletion. No idle polling to wake a sleeping database,
+// and no connection held across a network request. DELETE is idempotent.
+func (o *Ops) cleanImages(ctx context.Context, userID uuid.UUID) {
+	if o.images == nil {
+		return
+	}
+	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	var ids []uuid.UUID
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		var err error
+		ids, err = store.PendingImages(ctx, tx)
+		return err
+	})
+	if err != nil {
+		o.fail(ctx, "find retired images", err)
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	limited, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	var done []uuid.UUID
+	for _, id := range ids {
+		if limited.Err() != nil {
+			break
+		}
+		if err := o.images.Delete(limited, id); err != nil {
+			o.logger().WarnContext(ctx, "image cleanup deferred", "error", err)
+			continue
+		}
+		done = append(done, id)
+	}
+	if len(done) == 0 {
+		return
+	}
+	if err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		return store.MarkPurged(ctx, tx, done)
+	}); err != nil {
+		o.fail(ctx, "record image cleanup", err)
+	}
 }
 
 // Only the app's exact Markdown image syntax attaches bytes. The text

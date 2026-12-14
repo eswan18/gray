@@ -10,6 +10,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 data:
   ENV: "staging"
+  IMAGE_BUCKET: "ethans-services-gray-images-staging"
   APP_BASE_URL: "https://staging.graytasks.com"
   # Identity as browsers see it, and the issuer of its tokens; staging's
   # identity is on the tailnet.

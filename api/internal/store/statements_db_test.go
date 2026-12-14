@@ -306,14 +306,25 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 	}
 	return []requestKind{
 		{"upload an image", func(ctx context.Context, tx pgx.Tx) error {
-			_, err := CreateImage(ctx, tx, "image/png", []byte("x"))
-			return err
+			size := 16
+			id, err := CreateImage(ctx, tx, "image/png", nil, &size, 256<<20)
+			if err != nil {
+				return err
+			}
+			if err := AbortImage(ctx, tx, id, false); err != nil {
+				return err
+			}
+			ids, err := PendingImages(ctx, tx)
+			if err != nil {
+				return err
+			}
+			return MarkPurged(ctx, tx, ids)
 		}},
 		{"attach and read a comment image", func(ctx context.Context, tx pgx.Tx) error {
 			if err := SetImages(ctx, tx, task.id, &comment, []uuid.UUID{imageID}, true); err != nil {
 				return err
 			}
-			if _, _, err := GetImage(ctx, tx, imageID); err != nil {
+			if _, err := GetImage(ctx, tx, imageID); err != nil {
 				return err
 			}
 			return DeleteCommentImages(ctx, tx, comment)

@@ -50,7 +50,7 @@ func (c *client) missingImage(t *testing.T, i webwire.ImageRef) {
 
 func TestImageAccessFollowsTask(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e, bucket := bucketEnv(t)
 	a, b := e.sessionClient(), e.user()
 	shared := a.newProject(t, "shared")
 	_, err := e.tdb.Owner.Exec(context.Background(), `INSERT INTO gray.project_members(project_id,user_id,role) VALUES ($1,$2,'member')`, shared.ID, b.me(t).ID)
@@ -80,11 +80,12 @@ func TestImageAccessFollowsTask(t *testing.T) {
 	b.checkImage(t, k)
 	noContent(t, a.do("DELETE", path("projects", shared.ID.String()), nil))
 	b.missingImage(t, k)
+	assert.Empty(t, bucket.objects)
 }
 
 func TestImageEditsAreAtomic(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e, bucket := bucketEnv(t)
 	a := e.user()
 	task := a.newTask(t, map[string]any{"title": "Task"})
 	target := path("tasks", task.ID.String())
@@ -111,11 +112,12 @@ func TestImageEditsAreAtomic(t *testing.T) {
 	var remaining int
 	require.NoError(t, e.tdb.Owner.QueryRow(context.Background(), `SELECT count(*) FROM gray.images WHERE data IS NOT NULL`).Scan(&remaining))
 	assert.Zero(t, remaining)
+	assert.Empty(t, bucket.objects)
 }
 
 func TestImageValidationAndDraftExpiry(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e, bucket := bucketEnv(t)
 	a := e.user()
 	var photo bytes.Buffer
 	require.NoError(t, jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 24, 12)), nil))
@@ -142,6 +144,7 @@ func TestImageValidationAndDraftExpiry(t *testing.T) {
 	var retired bool
 	require.NoError(t, e.tdb.Owner.QueryRow(context.Background(), `SELECT deleted_at IS NOT NULL AND data IS NULL FROM gray.images WHERE id=$1`, i.ID).Scan(&retired))
 	assert.True(t, retired)
+	assert.NotContains(t, bucket.objects, i.ID)
 }
 
 func TestImageLimits(t *testing.T) {

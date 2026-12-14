@@ -23,6 +23,7 @@ const ownerUserID = "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
 var section8 = map[string]map[string]string{
 	"prod": {
 		"ENV":                "prod",
+		"IMAGE_BUCKET":       "ethans-services-gray-images-prod",
 		"APP_BASE_URL":       "https://app.graytasks.com",
 		"IDP_PUBLIC_URL":     "https://identity.ethanswan.com",
 		"IDP_BASE_URL":       "http://identity.identity-prod.svc.cluster.local",
@@ -35,6 +36,7 @@ var section8 = map[string]map[string]string{
 	},
 	"staging": {
 		"ENV":                "staging",
+		"IMAGE_BUCKET":       "ethans-services-gray-images-staging",
 		"APP_BASE_URL":       "https://staging.graytasks.com",
 		"IDP_PUBLIC_URL":     "https://identity-staging.tailc06f30.ts.net",
 		"IDP_BASE_URL":       "http://identity.identity-staging.svc.cluster.local",
@@ -190,6 +192,7 @@ func TestEachEnvironmentConfigLoads(t *testing.T) {
 		want := section8[env]
 		assert.Equal(t, env == "prod", cfg.Production)
 		assert.Equal(t, want["ENV"], cfg.Env)
+		assert.Equal(t, want["IMAGE_BUCKET"], cfg.ImageBucket)
 		assert.Equal(t, want["APP_BASE_URL"], cfg.AppBaseURL)
 		assert.Equal(t, want["IDP_AUDIENCE"], cfg.IDPAudience)
 		assert.Equal(t, want["API_RESOURCE_URL"], cfg.APIResourceURL)
@@ -278,6 +281,7 @@ func TestPreviewConfigLoads(t *testing.T) {
 	assert.Equal(t, staging["IDP_BASE_URL"], cfg.IDPBaseURL)
 	assert.Equal(t, secret["DATABASE_URL"], cfg.DatabaseURL)
 	assert.False(t, cfg.Production)
+	assert.Empty(t, cfg.ImageBucket, "previews must not use staging objects")
 	// A preview inherits staging's MCP_RESOURCE_URL, which is not on its
 	// own origin, so it serves no MCP: its /mcp answers 503.
 	_, on := cfg.MCPResource()

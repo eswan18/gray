@@ -94,6 +94,9 @@ func (o *Ops) UpdateComment(ctx context.Context, userID, commentID uuid.UUID, pa
 	if err != nil {
 		return wire.Comment{}, o.fail(ctx, "update comment", err)
 	}
+	if patch.Body.Set {
+		o.cleanImages(ctx, userID)
+	}
 	return c, nil
 }
 
@@ -109,5 +112,6 @@ func (o *Ops) DeleteComment(ctx context.Context, userID, commentID uuid.UUID) er
 	if err != nil {
 		return o.fail(ctx, "delete comment", err)
 	}
+	o.cleanImages(ctx, userID)
 	return nil
 }

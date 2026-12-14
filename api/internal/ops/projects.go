@@ -140,5 +140,6 @@ func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) (D
 	if err != nil {
 		return DeletedProject{}, o.fail(ctx, "delete project", err)
 	}
+	o.cleanImages(ctx, userID)
 	return d, nil
 }
