@@ -388,8 +388,11 @@ jobs:
     # A cold build, every time: pulling the Node and Go images, building the
     # web app beside compiling the parser's C and linking the server, then
     # the smoke test's Postgres and its checks, about four minutes in all.
-    # The limit leaves a wide margin and still stops a hung build.
-    timeout-minutes: 15
+    # The created-time check then builds cold once more, in a BuildKit
+    # container of its own, and once warm; on a laptop the cold build takes
+    # 40 s to 2 min by how fast the base images pull, and the warm one under
+    # 10 s. The limit leaves a wide margin and still stops a hung build.
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -413,6 +416,15 @@ jobs:
         # page and files with their headers; and the parser's stack check
         # refusing a 1 MB stack.
         run: scripts/smoke-image.sh gray:ci
+
+      - name: The next commit's image is newer
+        # scripts/image-created.sh: the Dockerfile built twice with
+        # cloudbuild.yaml's pinned BuildKit, the second time as the next
+        # commit's build, with another GIT_SHA and the first's cache; its
+        # image must keep every layer but the binary's and have a later
+        # created time, which is what staging's Image Updater compares.
+        # Docker's own builder cannot show this (the script says why).
+        run: scripts/image-created.sh
 
   cli:
     # Keep this name stable: the main ruleset requires it by name

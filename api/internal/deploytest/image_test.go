@@ -1,6 +1,10 @@
 package deploytest
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,5 +65,55 @@ func TestTheImageCompilesTheServersDependenciesFirst(t *testing.T) {
 			t.Errorf("Dockerfile: the build stage sets ENV %s; the dependencies' layer and the server's build "+
 				"must share one environment", in.args)
 		}
+	}
+}
+
+// The runtime stage's last layer is the server's binary, the one layer new
+// for every commit, since the binary embeds GIT_SHA: an image's created time
+// is its last layer's, and staging's Image Updater
+// (k8s/argocd/image-updater.yaml) takes the newest build by exactly that
+// time. Were the last layer one the cache keeps between commits, such as the
+// web app's, every commit that leaves it alone would get the same time.
+// scripts/image-created.sh checks what BuildKit makes of this order.
+func TestTheBinarysLayerIsTheImagesLast(t *testing.T) {
+	stages := readDockerfile(t)
+	runtime := stages[len(stages)-1]
+	last := -1
+	for i, in := range runtime.body {
+		switch in.keyword {
+		case "RUN", "COPY", "ADD", "WORKDIR":
+			last = i
+		}
+	}
+	const binary = "--link --from=build /out/gray-server /app/gray-server"
+	if last < 0 || runtime.body[last].keyword != "COPY" || runtime.body[last].args != binary {
+		got := "nothing"
+		if last >= 0 {
+			got = runtime.body[last].keyword + " " + runtime.body[last].args
+		}
+		t.Errorf("Dockerfile: the runtime stage's last layer is %s, want COPY %s", got, binary)
+	}
+}
+
+// The check of what BuildKit makes of that order runs in the Image job,
+// after its build and smoke test, and in make smoke-image, as the
+// image-created target runs it alone.
+func TestTheNextCommitsImageIsCheckedNewer(t *testing.T) {
+	const check = "scripts/image-created.sh"
+	runs := readWorkflow(t).Jobs["image"].runs()
+	if len(runs) == 0 || runs[len(runs)-1] != check {
+		t.Errorf("the Image job's run steps are %q, want the last to be %s", runs, check)
+	}
+
+	makefile, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
+	if err != nil {
+		t.Fatalf("deploytest: %v", err)
+	}
+	if !regexp.MustCompile(`(?m)^image-created:\n\t` + regexp.QuoteMeta(check) + `$`).Match(makefile) {
+		t.Errorf("Makefile: want an image-created target running %s", check)
+	}
+	m := regexp.MustCompile(`(?m)^smoke-image: image\n((?:\t.*\n)+)`).FindSubmatch(makefile)
+	if m == nil || !slices.Contains(strings.Split(strings.TrimSpace(string(m[1])), "\n\t"), check) {
+		t.Errorf("Makefile: make smoke-image does not run %s", check)
 	}
 }

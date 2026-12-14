@@ -5,6 +5,13 @@
 # tripwire never match. Production deliberately has none: it moves only by
 # `bif promote gray`. Applied once, by hand, with the Applications
 # (docs/deploy-runbook.md, step 9).
+#
+# newest-build compares the images' created times, which BuildKit takes from
+# each image's last layer. The Dockerfile keeps the server's binary, new for
+# every commit, as that layer (CLAUDE.md, "The image"), so the newest image
+# is the one built last: re-running an older commit's build makes its image
+# the newest, and staging moves to it (docs/deploy-runbook.md, "How a
+# release reaches production").
 apiVersion: argocd-image-updater.argoproj.io/v1alpha1
 kind: ImageUpdater
 metadata:
