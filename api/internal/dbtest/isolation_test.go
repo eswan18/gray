@@ -21,7 +21,7 @@ const insufficientPrivilege = "42501"
 
 // grayTables lists every table in schema gray.
 var grayTables = []string{"users", "projects", "project_members", "tasks",
-	"task_events", "labels", "task_labels", "comments", "filters"}
+	"task_events", "labels", "task_labels", "comments", "filters", "images"}
 
 // edits is an ordinary edit of each table: on a table gray_app may update, it
 // sets a column gray_app may update.
@@ -34,6 +34,7 @@ var edits = map[string]string{
 	"labels":          "name = 'edited'",
 	"task_labels":     "deleted_at = NULL",
 	"comments":        "body = 'edited'",
+	"images":          "deleted_at = now()",
 	"filters":         "name = 'edited'",
 }
 
@@ -86,11 +87,54 @@ func newAccount(t *testing.T, db *testdb.DB) account {
 	return a
 }
 
+// Some migration tests seed newAccount before the images table exists.
+func accountWithImage(t *testing.T, db *testdb.DB) account {
+	t.Helper()
+	a := newAccount(t, db)
+	require.NoError(t, db.AsUser(t, a.user, func(tx pgx.Tx) error {
+		s := idScanner{tx: tx}
+		a.rows["images"] = s.id(`INSERT INTO gray.images (created_by, media_type, data)
+			VALUES ($1, 'image/png', 'x') RETURNING id`, a.user)
+		return s.err
+	}))
+	return a
+}
+
+// The app needs UPDATE on the two parent columns to save a draft. Even
+// with that grant, the database must disallow changing the parent later.
+func TestImageMayBeBoundOnlyOnce(t *testing.T) {
+	db := testdb.Fresh(t)
+	a, b := accountWithImage(t, db), newAccount(t, db)
+	bind := func(task, comment any) error {
+		t.Helper()
+		return db.AsUser(t, a.user, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(context.Background(), `UPDATE gray.images SET task_id=$1, comment_id=$2 WHERE id=$3`,
+				task, comment, a.rows["images"])
+			if err == nil {
+				require.EqualValues(t, 1, tag.RowsAffected())
+			}
+			return err
+		})
+	}
+	requirePolicyViolation(t, bind(b.task, nil))
+	_, err := db.Owner.Exec(context.Background(), `INSERT INTO gray.project_members (project_id,user_id,role)
+		VALUES ($1, $2, 'member')`, b.project, a.user)
+	require.NoError(t, err)
+	// A can see both tasks, but may neither claim B's comment nor
+	// associate a comment with a task it does not belong to.
+	requireSQLState(t, bind(b.task, b.rows["comments"]), insufficientPrivilege)
+	requireSQLState(t, bind(b.task, a.rows["comments"]), insufficientPrivilege)
+	require.NoError(t, bind(a.task, nil))
+	requireSQLState(t, bind(b.task, nil), insufficientPrivilege)
+	requireSQLState(t, bind(a.task, a.rows["comments"]), insufficientPrivilege)
+	requireSQLState(t, bind(nil, nil), insufficientPrivilege)
+}
+
 // TestUsersAreIsolated checks, for every table, that user A can read and
 // soft-delete A's rows but cannot read, update, soft-delete or insert B's.
 func TestUsersAreIsolated(t *testing.T) {
 	db := testdb.Fresh(t)
-	a, b := newAccount(t, db), newAccount(t, db)
+	a, b := accountWithImage(t, db), accountWithImage(t, db)
 
 	// The insert A attempts on each table, naming B's project, or B, where
 	// the table has one, and A wherever it names who did it, so that only
@@ -127,6 +171,7 @@ func TestUsersAreIsolated(t *testing.T) {
 			VALUES ($1, $2, $3)`, []any{b.task, b.rows["labels"], b.project}, byLabel},
 		"comments": {`INSERT INTO gray.comments (task_id, project_id, body, author_id)
 			VALUES ($1, $2, 'intruder', $3)`, []any{b.task, b.project, a.user}, byPolicy},
+		"images": {`INSERT INTO gray.images(created_by,media_type,data) VALUES ($1,'image/png','x')`, []any{b.user}, byPolicy},
 		"filters": {`INSERT INTO gray.filters (user_id, name, where_clause)
 			VALUES ($1, 'intruder', 'true')`, []any{b.user}, byPolicy},
 	}
@@ -183,7 +228,7 @@ func TestUsersAreIsolated(t *testing.T) {
 
 func TestNobodySeesNothing(t *testing.T) {
 	db := testdb.Fresh(t)
-	newAccount(t, db)
+	accountWithImage(t, db)
 	for _, table := range grayTables {
 		var ids []uuid.UUID
 		require.NoError(t, db.AsNobody(t, selectIDs(table, &ids)), table)
@@ -194,7 +239,7 @@ func TestNobodySeesNothing(t *testing.T) {
 // A setting that is not a uuid fails closed, without error.
 func TestMalformedSettingIsNobody(t *testing.T) {
 	db := testdb.Fresh(t)
-	newAccount(t, db)
+	accountWithImage(t, db)
 	for _, raw := range []string{"", "not-a-uuid"} {
 		for _, table := range grayTables {
 			var ids []uuid.UUID
@@ -273,7 +318,7 @@ func TestUpdateCheckRefusesForeignProject(t *testing.T) {
 func TestUpdateUsingLimitsUnfilteredUpdates(t *testing.T) {
 	db := testdb.Fresh(t)
 	ctx := context.Background()
-	a, b := newAccount(t, db), newAccount(t, db)
+	a, b := accountWithImage(t, db), accountWithImage(t, db)
 	for _, c := range []struct {
 		table, set string
 		changed    string // true of a row the update reached
@@ -282,6 +327,7 @@ func TestUpdateUsingLimitsUnfilteredUpdates(t *testing.T) {
 		{"projects", "name = 'x'", "name = 'x'"},
 		{"task_labels", "deleted_at = now()", "deleted_at IS NOT NULL"},
 		{"comments", "body = 'x'", "body = 'x'"},
+		{"images", "deleted_at = now()", "deleted_at IS NOT NULL"},
 		{"filters", "name = 'x'", "name = 'x'"},
 	} {
 		t.Run(c.table, func(t *testing.T) {
@@ -326,7 +372,7 @@ func TestUpdatePoliciesCheckNewRowsLikeOld(t *testing.T) {
 		assert.NotEmpty(t, p.Using, "%s: UPDATE policy has no USING", p.Table)
 		assert.Equal(t, p.Using, p.Check, "%s: WITH CHECK differs from USING", p.Table)
 	}
-	assert.Equal(t, []string{"account_access", "comments", "filters", "labels", "projects", "task_labels", "tasks", "users"}, tables)
+	assert.Equal(t, []string{"account_access", "comments", "filters", "images", "labels", "projects", "task_labels", "tasks", "users"}, tables)
 }
 
 func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {

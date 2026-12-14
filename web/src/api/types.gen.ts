@@ -150,6 +150,16 @@ export interface HomeSection {
   days: HomeDay[];
 }
 
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface ImageRef {
+  id: UUID;
+}
+
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface ImageUpload {
+  data: string;
+}
+
 export interface Label {
   id: UUID;
   project_id: UUID;

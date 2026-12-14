@@ -177,6 +177,7 @@ error quotes a secret. There is no `.env` loading.
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
 | `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
 | `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
+| `IMAGE_BUCKET` | staging and production | | Name of the private GCS bucket for task images. The server uses Application Default Credentials. Local development without a bucket and Bifrost previews keep their images in their own database. |
 | `SENTRY_DSN`, `SENTRY_DSN_FILE` | no | | Where feedback and error reports go (Sentry), or a file holding it, as a mounted secret provides it; at most one. Neither, an unreadable file or a DSN that is not `https://KEY@HOST/PROJECT` turns reporting off and the server starts as before (see "What leaves your browser and the server"). The DSN is secret |
 
 `GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
@@ -294,14 +295,40 @@ shows chips under the field for the due date, the priority and the label, each
 with a × that keeps its words in the title instead, and Enter adds what
 the chips show. A label may be typed `#health` as well as `+health`.
 Once the title has a word, a "Details" field under it (Tab reaches it)
-takes the task's description as plain text, read by nothing; Enter there
-adds the task too, and Shift+Enter starts a new line (on a phone, return
+takes the task's description. Only the title is scanned for dates, labels
+and other shortcuts. Enter in Details adds the task too, and Shift+Enter starts a new line (on a phone, return
 starts a new line and Add adds).
 
-A task's description shows as markdown: emphasis, code, lists and task
-lists, quotes, headings, tables and links, each line break kept as one.
-Raw HTML in it shows as its text, only `http` and `https` addresses
-become links, and no image is ever loaded.
+A task's description supports Markdown, including emphasis, code, lists,
+task lists, quotes, headings, tables and links. Line breaks stay in place.
+Comments use plain text. Raw HTML appears as text, and only `http` and
+`https` addresses become links. Gray never loads remote images.
+
+### Adding screenshots and photos
+
+Paste a screenshot, drop an image file, or use the image button in
+Details, a task description or a comment. A comment can be just an image.
+Titles stay text-only. Remove a preview with its × before saving. Saved
+images appear below the text and open at full size in a new tab. To remove
+one from a description, edit the description, click × and save.
+
+Each description or comment can hold up to eight images. Gray accepts PNG,
+JPEG, WebP and GIF files up to 20 MiB each. The browser makes a still image
+up to 720 KiB, reducing quality or dimensions if needed. The filename is
+visible to readers. In staging and production each uploader has 256 MiB
+for drafts and saved images they can still access. Local databases and
+previews without a bucket have a 32 MiB allowance per uploader.
+
+Until you save, only you can see the upload. Unsaved uploads expire after
+24 hours. Saving gives access to everyone who can see the task. Moving the
+task changes who can see its images too. Removing an image or deleting its
+comment, task or project makes the old image link stop working.
+
+Staging and production store the images in separate private Google Cloud
+Storage buckets. The database records the attachment and its permissions.
+Deleted files remain recoverable by an operator for 90 days in production
+and seven days in staging. See [the runbook](docs/deploy-runbook.md#task-image-storage)
+for setup and recovery.
 
 ### Who may use Gray
 

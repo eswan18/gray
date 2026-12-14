@@ -611,6 +611,7 @@ func TestAppRoleCannotInsertIdentityColumns(t *testing.T) {
 		"task_labels": {"task_id": a.task, "label_id": spare, "project_id": a.project},
 		"comments": {"task_id": a.task, "project_id": a.project, "author_id": a.user,
 			"body": "c"},
+		"images":  {"created_by": a.user, "media_type": "image/png", "data": []byte("x")},
 		"filters": {"user_id": a.user, "name": "fresh", "where_clause": "true"},
 	}
 	hourAgo := time.Now().Add(-time.Hour)

@@ -132,8 +132,7 @@ func Routes() []Route {
 }
 
 // routeTable is the API, with GET /api/v1/config (public, for the CLI), the
-// sign-in routes, and the web app's own GET /api/internal/home and GET
-// /api/internal/projects/{id}/home.
+// sign-in routes, and the web app's own routes under /api/internal.
 var routeTable = []Route{
 	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
 	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
@@ -151,8 +150,9 @@ var routeTable = []Route{
 	{Method: "GET", Path: "/api/internal/home", Access: User, Scope: ScopeRead, Op: "Home", handle: (*server).home},
 	{Method: "GET", Path: "/api/internal/projects/{id}/home", Access: User, Scope: ScopeRead, Op: "ProjectHome",
 		handle: (*server).projectHome},
-	// The web app's report of an error it met: the one route of the web
-	// app's own that is not a GET.
+	{Method: "POST", Path: "/api/internal/images", Access: User, Scope: ScopeWrite, Op: "UploadImage", handle: (*server).uploadImage},
+	{Method: "GET", Path: "/api/internal/images/{id}", Access: User, Scope: ScopeRead, Op: "GetImage", handle: (*server).getImage},
+	// The web app's report of an error it met.
 	{Method: "POST", Path: "/api/internal/errors", Access: User, Scope: ScopeWrite, Op: "report: an error the web app met",
 		handle: (*server).reportError},
 

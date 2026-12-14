@@ -3,7 +3,7 @@
 //
 // Every method that touches the database opens exactly one db.WithUser
 // transaction, acting as the caller, and does all its work inside it, except
-// ListTasks, which waits for its filter's turn between two (see there). It
+// ListTasks and the post-commit image cleanup in images.go. It
 // validates the request before that, and translates what the database says
 // into an *Error afterwards. It never decides who may see or change a row:
 // row-level security does, and a row the caller may not see is NOT_FOUND,
@@ -29,7 +29,8 @@ import (
 
 // Ops runs the operations against a pool.
 type Ops struct {
-	pool *db.Pool
+	pool   *db.Pool
+	images ImageBucket
 	// now is the clock, for operations that compare a request with the
 	// present. It is a field so that tests can fix it.
 	now func() time.Time
@@ -66,6 +67,13 @@ func (o *Ops) clock() time.Time {
 // default logger.
 func New(pool *db.Pool) *Ops {
 	return &Ops{pool: pool, now: time.Now, filters: newFilterLimiter(maxFiltersPerUser, maxFiltersTotal, filterWait)}
+}
+
+// NewWithImages stores new uploads in the environment's private bucket.
+func NewWithImages(pool *db.Pool, images ImageBucket) *Ops {
+	o := New(pool)
+	o.images = images
+	return o
 }
 
 // The limits of a list.

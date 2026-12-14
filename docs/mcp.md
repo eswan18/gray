@@ -46,6 +46,10 @@ history on request), `list_projects`, `list_labels`, `list_filters`;
   overwrites what was there, and Gray keeps no copy: each edit tool's
   description says what it overwrites or takes off (`move_task` takes
   every label off; `set_task_labels` replaces the list).
+- The web app's images appear as lines like
+  `![screen.png](/api/internal/images/<id>)` in descriptions and comments.
+  The tools return the text only. When replacing a description, keep each
+  image line intact. Omitting a line removes the image.
 - `complete_task` and `skip_task` name the occurrence they act on, so a
   call sent twice completes one occurrence, never two.
 - Not offered: editing or deleting comments, changing settings, the

@@ -1302,7 +1302,7 @@ the base must therefore keep to is in `k8s/CLAUDE.md`.
 | Variables | Where they are set |
 |---|---|
 | `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
-| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
+| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `OWNER_USER_IDS`, `DATABASE_MAX_CONNS`, `IMAGE_BUCKET` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 | `SENTRY_DSN_FILE` | `gray-<env>-env-config`, naming `/mnt/secrets/SENTRY_DSN`: the file exists once the owner stores the DSN and adds it to the app's class, never synced to the Secret ("Feedback and error tracking: turning it on", above) |
@@ -1826,6 +1826,80 @@ None is needed; each is here for when you want to look.
   unset GRAY_SERVER
   ```
 
+## Task image storage
+
+### First deployment
+
+1. Merge [the infrastructure PR](https://github.com/eswan18/ethans-services-infra/pull/94)
+   first. From the infrastructure checkout, update the production Pulumi
+   stack, which manages both environments. The preview should show two new
+   private buckets, two bucket IAM policies and one custom role. Review
+   any other changes before applying.
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   pulumi preview --stack prod
+   pulumi up --stack prod
+   pulumi stack output gray_images_staging_bucket --stack prod
+   pulumi stack output gray_images_prod_bucket --stack prod
+   ```
+
+2. Check for `ethans-services-gray-images-staging` and
+   `ethans-services-gray-images-prod`, respectively. These must match
+   `IMAGE_BUCKET` in Gray's two ConfigMaps. GKE Workload Identity supplies
+   the credentials. Each application account has object create, get and
+   delete on its own bucket. No new secret, key file or migration Job
+   permission is needed.
+3. Merge [the Gray PR](https://github.com/eswan18/gray/pull/113). Staging
+   runs the migrations automatically. The images table is new, so no
+   existing production data needs copying. Verify `bif status gray`, then
+   on the tailnet open [staging](https://staging.graytasks.com), paste a
+   screenshot into a description, save and reload. Drop a picture into
+   a comment and send it. Open an image, copy its URL, remove it from the
+   description and save. A new request to its old URL should return 404.
+   A Bifrost preview uses its own database for new images and cannot
+   exercise staging IAM.
+4. Follow “A migration that changes policies” above for a Neon restore
+   point before `bif promote gray`. Repeat the upload and reload check on
+   production.
+
+If storage requests fail, check the application logs for the GCS status,
+the bucket name on the deployment and the IAM binding for that environment's
+`gray-<env>-sa`. Do not grant public access. A failed upload releases its
+reservation. A removed image stops being served at commit. Cleanup tries
+up to 32 objects per request and retries outstanding removals on the same
+user's subsequent uploads, description or comment edits and deletions.
+Drafts expire after 24 hours and enter cleanup on the next upload by their
+author. With no more activity the private objects can remain in storage.
+
+### Recovering images
+
+Database backups include the image metadata. The image bytes live in
+GCS under the image UUID. A database restore needs the matching bucket.
+After restoring a database, compare the following IDs against the live
+objects as an owner. A deleted object can be recovered for 90 days in
+production, matching the dump lifecycle, and seven days in staging.
+Soft-deleted objects continue to count toward storage usage.
+
+```sql
+SELECT id, object_size FROM gray.images
+WHERE deleted_at IS NULL AND object_size IS NOT NULL AND task_id IS NOT NULL;
+```
+
+For a missing image, find the generation for that UUID and restore only
+that object. Use the correct environment and replace the sample name and
+generation with the values from the listing.
+
+```sh
+gcloud storage ls --soft-deleted 'gs://ethans-services-gray-images-prod/**'
+gcloud storage restore 'gs://ethans-services-gray-images-prod/IMAGE_UUID#GENERATION'
+```
+
+Confirm the image opens on the restored task. See Google's
+[soft delete documentation](https://cloud.google.com/storage/docs/soft-delete)
+and [restore command](https://docs.cloud.google.com/sdk/gcloud/reference/storage/restore).
+
 ## Backups: where they are, and proving one restores
 
 Production is backed up every night, at 06:00 UTC, by the CronJob
@@ -1884,6 +1958,10 @@ and `level=INFO msg="backup: uploaded" object=gs://<bucket>/<object> bytes=<n>`.
 Then `gcloud storage ls -l "gs://$(backup_bucket)/"` lists the dump, at
 that size. Delete the job when you have read it:
 `kubectl -n gray-prod delete job gray-backup-first`.
+
+The backup job has 128 MiB of memory-backed scratch space for the whole
+database. Watch the logged dump size. For task images, see
+[Recovering images](#recovering-images) above.
 
 **If it fails,** the failing container's log ends
 `level=ERROR msg="backup: dump failed"` or `msg="backup: upload failed"`,

@@ -125,7 +125,7 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 		})
 	}
 	for _, table := range []string{"tasks", "task_labels", "labels", "projects", "comments", "task_events",
-		"project_members", "users", "filters"} {
+		"project_members", "users", "filters", "images"} {
 		assert.True(t, scanned["gray."+table], "no request read gray.%s", table)
 	}
 }
@@ -271,6 +271,9 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 	require.NoError(t, s.tdb.Owner.QueryRow(ctx, `SELECT id FROM gray.comments WHERE task_id = $1`, task.id).Scan(&comment))
 	require.NoError(t, s.tdb.Owner.QueryRow(ctx, `SELECT id FROM gray.filters
 		WHERE user_id = $1 AND deleted_at IS NULL ORDER BY name LIMIT 1`, s.caller).Scan(&savedFilter))
+	var imageID uuid.UUID
+	require.NoError(t, s.tdb.Owner.QueryRow(ctx, `INSERT INTO gray.images (created_by,media_type,data)
+        VALUES ($1,'image/png','x') RETURNING id`, s.caller).Scan(&imageID))
 	var today wire.Date
 	require.NoError(t, s.pool.WithUser(ctx, s.caller, func(tx pgx.Tx) error {
 		me, err := GetMe(ctx, tx)
@@ -302,6 +305,36 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 		return d
 	}
 	return []requestKind{
+		{"upload an image", func(ctx context.Context, tx pgx.Tx) error {
+			size := 16
+			id, err := CreateImage(ctx, tx, "image/png", nil, &size, 256<<20)
+			if err != nil {
+				return err
+			}
+			if err := AbortImage(ctx, tx, id, false); err != nil {
+				return err
+			}
+			ids, err := PendingImages(ctx, tx)
+			if err != nil {
+				return err
+			}
+			return MarkPurged(ctx, tx, ids)
+		}},
+		{"attach and read a comment image", func(ctx context.Context, tx pgx.Tx) error {
+			if err := SetImages(ctx, tx, task.id, &comment, []uuid.UUID{imageID}, true); err != nil {
+				return err
+			}
+			if _, err := GetImage(ctx, tx, imageID); err != nil {
+				return err
+			}
+			return DeleteCommentImages(ctx, tx, comment)
+		}},
+		{"attach and remove a description image", func(ctx context.Context, tx pgx.Tx) error {
+			if err := SetImages(ctx, tx, task.id, nil, []uuid.UUID{imageID}, true); err != nil {
+				return err
+			}
+			return DeleteTaskImages(ctx, tx, task.id)
+		}},
 		{"read the current user", func(ctx context.Context, tx pgx.Tx) error { _, err := GetMe(ctx, tx); return err }},
 		{"list projects", func(ctx context.Context, tx pgx.Tx) error {
 			_, err := ListProjects(ctx, tx, Page{Limit: 200})
@@ -496,7 +529,10 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			if _, _, _, err := ProjectContents(ctx, tx, second); err != nil {
 				return err
 			}
-			return DeleteProject(ctx, tx, second)
+			if err := DeleteProject(ctx, tx, second); err != nil {
+				return err
+			}
+			return DeleteProjectImages(ctx, tx, second)
 		}},
 		// The rest are internal/ops' other uses of the store, each as ops
 		// composes it (TestEveryRequestCallsEveryStoreFunction).

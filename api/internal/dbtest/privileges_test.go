@@ -66,6 +66,7 @@ func TestAppRoleCannotWriteMemberships(t *testing.T) {
 // owner's decision alone: whose row it is, its username and its note are
 // never rewritten.
 var appUpdatableColumns = map[string][]string{
+	"images":         {"task_id", "comment_id", "deleted_at", "purged_at"},
 	"account_access": {"standing", "grant_reason", "decided_at"},
 	"users": {"display_name", "timezone", "new_task_repeat_mode",
 		"new_task_overdue_mode", "deleted_at", "username"},
@@ -94,6 +95,7 @@ func TestAppRoleUpdatableColumns(t *testing.T) {
 // An account asks for access with its own id, its username and a note; its
 // standing is the default, pending, which the INSERT policy requires.
 var appInsertableColumns = map[string][]string{
+	"images":          {"created_by", "media_type", "data", "object_size"},
 	"account_access":  {"idp_user_id", "username", "note"},
 	"users":           nil,
 	"projects":        nil,
@@ -236,6 +238,7 @@ func TestTablePrivileges(t *testing.T) {
 	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
 	holds := map[string]map[string][]string{
 		"gray_app": {
+			"images":          {"SELECT", "INSERT", "UPDATE"},
 			"account_access":  {"SELECT", "INSERT", "UPDATE"},
 			"users":           {"SELECT", "UPDATE"},
 			"projects":        {"SELECT", "UPDATE"},
@@ -377,6 +380,7 @@ func TestFunctionGrants(t *testing.T) {
 		"gray.check_iana_timezone()":         {false, false, false, false},
 		"gray.check_task_label_in_project()": {false, false, false, false},
 		"gray.check_task_label_count()":      {false, false, false, false},
+		"gray.guard_image()":                 {false, false, false, false},
 		"gray.set_updated_at()":              {false, false, false, false},
 		"gray.set_repeat_changed_at()":       {false, false, false, false},
 	}

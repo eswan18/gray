@@ -46,6 +46,7 @@ func complete() map[string]string {
 		"PORT":               "8080",
 		"HOST":               "127.0.0.1",
 		"WEB_DIST":           "/srv/web",
+		"IMAGE_BUCKET":       "gray-images-test",
 		"SENTRY_DSN":         sentryDSN(),
 		"CLI_CLIENT_ID":      "gray-cli",
 		"DATABASE_MAX_CONNS": "20",
@@ -113,6 +114,7 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 		LogLevel:         "debug",
 		Host:             "127.0.0.1",
 		WebDist:          "/srv/web",
+		ImageBucket:      "gray-images-test",
 		SentryDSN:        sentryDSN(),
 		CLIClientID:      "gray-cli",
 		DatabaseMaxConns: 20,
@@ -719,4 +721,16 @@ func TestMCPResource(t *testing.T) {
 		assert.Equal(t, "MCP_RESOURCE_URL is not on APP_BASE_URL's origin", cfg.MCPOffReason(), appBase)
 		assert.Equal(t, "https://gray.example.com/mcp", cfg.MCPResourceURL, "the value is kept, for the log line")
 	}
+}
+
+func TestImageBucket(t *testing.T) {
+	for _, env := range []string{"prod", "production", "staging"} {
+		for _, value := range []string{"", "../another", "https://example.org", "bad?name", "A.bucket"} {
+			_, err := config.Load(getenv(with(with(complete(), "ENV", env), "IMAGE_BUCKET", value)))
+			require.ErrorContains(t, err, "IMAGE_BUCKET")
+		}
+	}
+	cfg, err := config.Load(getenv(with(with(complete(), "ENV", "staging"), "APP_BASE_URL", "https://gray-tag.preview.footstrike.run")))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.ImageBucket)
 }

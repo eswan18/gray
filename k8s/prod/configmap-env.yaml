@@ -9,6 +9,7 @@ metadata:
 data:
   # prod turns on Secure cookies.
   ENV: "prod"
+  IMAGE_BUCKET: "ethans-services-gray-images-prod"
   APP_BASE_URL: "https://app.graytasks.com"
   # Identity as browsers see it, and the issuer of its tokens.
   IDP_PUBLIC_URL: "https://identity.ethanswan.com"

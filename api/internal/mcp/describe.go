@@ -197,6 +197,8 @@ const (
 		"makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); " +
 		"clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an " +
 		"overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. " +
-		"The values replaced are not kept anywhere. The project, labels and completion are changed by " +
+		"The values replaced are not kept anywhere. " +
+		"Keep each image line in the description unchanged unless you mean to delete that image. " +
+		"The project, labels and completion are changed by " +
 		"move_task, set_task_labels, complete_task and reopen_task. Returns the task."
 )

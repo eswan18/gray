@@ -69,6 +69,8 @@ var cliCalls = []string{
 var notCalled = map[string]string{
 	"GET /api/live":                                 "the platform's liveness probe",
 	"GET /api/internal/home":                        "the web app's own route, not the public API",
+	"POST /api/internal/images":                     "the web app uploads images",
+	"GET /api/internal/images/{id}":                 "the web app displays uploaded images",
 	"GET /api/internal/projects/{id}/home":          "the web app's own route, not the public API",
 	"POST /api/internal/errors":                     "the web app's report of its own errors",
 	"GET /api/internal/access/mine":                 "access is asked for in a browser session only",

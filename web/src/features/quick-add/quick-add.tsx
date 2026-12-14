@@ -46,6 +46,7 @@ import { report } from "@/lib/report";
 // panel's date fields use it.
 import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import type { Given } from "@/lib/typed/typed";
+import { useImages } from "@/features/task/images";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control, controlClass } from "@/ui/control";
@@ -363,7 +364,8 @@ export function QuickAdd({
   const detailsError = errors.description ?? detailsProblem(details);
   // The details show once the title holds a word, and stay while they hold
   // anything, so that nothing typed in them is ever hidden.
-  const showDetails = normalizeTitle(text) !== "" || details !== "";
+  const attachments = useImages(details, changeDetails, "details", phone, sending);
+  const showDetails = normalizeTitle(text) !== "" || details !== "" || attachments.busy;
   const labelsError =
     errors.label_ids ?? (choice.labelIds.length > MAX_LABELS ? LABELS_MAX : undefined);
 
@@ -425,7 +427,7 @@ export function QuickAdd({
   async function submit() {
     // Enter finishes the word being typed: a note it waited for shows.
     typed.finish();
-    if (inFlight.current) return;
+    if (inFlight.current || attachments.busy) return;
     setEnterPressed(true);
     // What is sent is what the chips show: nothing while a name is being
     // looked up (the status says so) or a refusal holds (it is shown).
@@ -507,6 +509,7 @@ export function QuickAdd({
     typed.clear();
     setText("");
     setDetails("");
+    attachments.cancel();
     setEnterPressed(false);
     setChoice(NO_CHOICE);
     setCleared(null);
@@ -668,25 +671,38 @@ export function QuickAdd({
   // it and Shift+Tab goes back with no key of either taken. Plain text,
   // one line that grows with what it holds, up to a part of the screen.
   const detailsField = showDetails ? (
-    <textarea
-      aria-label="Details"
-      placeholder="Add details…"
-      value={details}
-      rows={1}
-      onChange={(e) => changeDetails(e.target.value)}
-      onKeyDown={onDetailsKeyDown}
-      readOnly={sending}
-      aria-invalid={detailsError ? true : undefined}
-      aria-describedby={detailsError ? detailsErrorId : undefined}
-      // Framed with the title inline, its focus drawn on the frame; in the
-      // sheet its own box, ringed, as the title is.
-      data-framed-field={inline ? "" : undefined}
-      className={cn(
-        "block max-h-[40vh] min-w-0 resize-none text-body placeholder:text-muted [field-sizing:content]",
-        inline ? [framedField, "col-start-2 row-start-2 w-full"] : [control, "w-full px-3 py-2.5"],
-        phone && "min-h-11",
-      )}
-    />
+    <>
+      <textarea
+        {...attachments.drop}
+        {...attachments.input}
+        aria-label="Details"
+        placeholder="Add details…"
+        rows={1}
+        onKeyDown={onDetailsKeyDown}
+        readOnly={sending}
+        aria-invalid={detailsError ? true : undefined}
+        aria-describedby={detailsError ? detailsErrorId : undefined}
+        // Framed with the title inline, its focus drawn on the frame; in the
+        // sheet its own box, ringed, as the title is.
+        data-framed-field={inline ? "" : undefined}
+        className={cn(
+          "block max-h-[40vh] min-w-0 resize-none text-body placeholder:text-muted [field-sizing:content]",
+          inline
+            ? [framedField, "col-start-2 row-start-2 w-full"]
+            : [control, "w-full px-3 py-2.5"],
+          phone && "min-h-11",
+          attachments.dragging && "rounded-lg bg-chip ring-2 ring-control",
+        )}
+      />
+      <div
+        className={cn(
+          "flex min-w-0 flex-col gap-1 empty:hidden",
+          inline && "col-span-2 col-start-2 row-start-3",
+        )}
+      >
+        {attachments.previews}
+      </div>
+    </>
   ) : null;
 
   const more = (
@@ -724,7 +740,7 @@ export function QuickAdd({
       type="submit"
       variant="primary"
       size={phone ? "phone" : "desktop"}
-      aria-disabled={sending || undefined}
+      aria-disabled={sending || attachments.busy || undefined}
       className={cn(
         inline ? (expanded ? "self-end" : "-my-1") : "ml-auto",
         !phone && "min-h-8 py-1",
@@ -863,6 +879,9 @@ export function QuickAdd({
               {more}
               {phone || expanded ? null : add}
             </div>
+            {showDetails && (
+              <div className="col-start-3 row-start-2 flex justify-end">{attachments.button}</div>
+            )}
           </div>
           {chips}
           {messages}
@@ -879,6 +898,7 @@ export function QuickAdd({
               open: the order the eye reads is the order Tab takes. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
             {more}
+            {showDetails && attachments.button}
             {panel}
             {add}
           </div>

@@ -10,6 +10,8 @@ import type {
   FilterPatch,
   FilterValidation,
   Home,
+  ImageRef,
+  ImageUpload,
   Label,
   LabelCreate,
   LabelPatch,
@@ -74,6 +76,8 @@ function occurrence(t: Task): { occurrence_date?: string } {
  * Each is async, so that a refusal before sending is a rejection too.
  */
 export const api = {
+  uploadImage: async (body: ImageUpload, signal?: AbortSignal) =>
+    send<ImageRef>({ method: "POST", path: "/api/internal/images", kind: "once", body, signal }),
   me: async (signal?: AbortSignal) =>
     send<User>({ method: "GET", path: `${v1}/me`, kind: "read", signal }),
   updateMe: async (patch: UserPatch) =>

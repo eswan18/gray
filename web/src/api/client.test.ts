@@ -92,6 +92,7 @@ describe("what every request carries", () => {
     ["setLabels", () => api.setLabels(TASK_ID, []), "PUT", false],
     ["events", () => api.events(TASK_ID, 1), "GET", true],
     ["comments", () => api.comments(TASK_ID), "GET", true],
+    ["uploadImage", () => api.uploadImage({ data: "abc" }), "POST", false],
     ["addComment", () => api.addComment(TASK_ID, "hi"), "POST", false],
     ["validateFilter", () => api.validateFilter("priority = 1"), "POST", false],
     ["updateProject", () => api.updateProject(TASK_ID, { name: "Garden" }), "PATCH", false],

@@ -27,8 +27,8 @@ treat a change to what it renders, stores or sends as a security change.
   react-markdown, with remark-gfm and remark-breaks, so a single line
   break stays one): raw HTML in it is shown as its text, never as markup;
   a link is made only of an `http` or `https` URL (`urlTransform` and the
-  `a` component each check), and opens as Linkified's do; no `<img>` is
-  made (an image's words stand for it); only the elements `ALLOWED` names
+  `a` component each check), and opens as Linkified's do. The Markdown
+  parser never creates an `<img>` (an image's words stand for it). Only the elements `ALLOWED` names
   are made, each drawn by the app's own component, which passes on no
   class, id, style or handler of the parse's; a task list's boxes are
   marks with words, not controls; and every heading is at the level of
@@ -46,7 +46,13 @@ treat a change to what it renders, stores or sends as a security change.
   stale tab can reload when another account signs in. A document without a
   tag learns its account from its first tagged API response, in memory only.
   Snapshots still require the tag from the document (`src/snapshot-rules.test.ts`).
-- **Every request goes through `src/api/client.ts`.** ESLint refuses
+- **Attachments** are extracted before rendering Markdown or plain text.
+  `lib/images.ts` recognises only a whole image line with a relative
+  `/api/internal/images/<uuid>` path, just as `ops.imageReference` does.
+  Only those paths can be used as native image sources and links in
+  `features/task/images.tsx`. Drafts store references only. Uploads use
+  the API client. Browser image loads use the session cookie directly.
+- **Every scripted request goes through `src/api/client.ts`.** ESLint refuses
   `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon`
   anywhere else but tests. The client sends only to this page's own
   origin, under `/api/v1` or `/api/internal`, with

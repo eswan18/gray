@@ -86,8 +86,12 @@ root `CLAUDE.md`, "Commands". Besides them:
   row belongs to: `id`, `created_at`, `updated_at`, `idp_user_id`,
   `personal_project_id`, `created_by`, `author_id`, `actor_id`,
   `filters.user_id`, and every `task_id`, `label_id` and `project_id` but
-  `tasks.project_id` (moving a task is an edit; `ON UPDATE CASCADE`
-  carries it to the task's rows). `users.username` is granted for
+  `tasks.project_id` and `images.task_id`. Moving a task is an edit and
+  `ON UPDATE CASCADE` carries it to the task's rows. A private draft can
+  acquire `images.task_id` and optionally `images.comment_id` once.
+  `gray.guard_image` prevents reassignment and revival. On soft deletion
+  it clears inline bytes or records who retired the object for cleanup.
+  `users.username` is granted for
   sign-in, which stores it; no request may set it (`wire.UserPatch`).
   `account_access` grants only its decision (`standing`, `grant_reason`,
   `decided_at`): never whose row it is, its username or its note.
@@ -378,11 +382,22 @@ root `CLAUDE.md`, "Commands". Besides them:
   free to change with the web app, and never called by the CLI or any
   other client. Their types live in `internal/webwire`, which `wire`'s
   import graph may not hold (`TestCLIDependencyGraph`). Each is a `GET`
-  `User` route except for error reporting, session renewal and access:
+  `User` route except for image upload, error reporting, session renewal and access:
   the `Applicant` routes, an account's own standing and its request, and
   the `Owner` routes, the list and a decision, each a browser session's
   only (`TestTheRouteTableIsExactly`); the app's other writes go through
   `/api/v1`.
+- `POST /api/internal/images` takes a base64 PNG or JPEG as JSON.
+  `GET /api/internal/images/{id}` returns image bytes on success. Drafts
+  are private for 24 hours. The parent write must bind the image in
+  the same transaction. Access then follows the task's current project.
+  The image lines count toward the text limits below.
+- The image UUID is its object name. Check access through `store.GetImage`
+  before any bucket read. Only `internal/imagebucket` talks to GCS.
+  Never hold a database transaction across storage requests. Reserve
+  the upload first, expose its ID on success and clean up removed objects
+  only after commit. Keep cleanup bounded and driven by requests, so the
+  database can sleep. Local and preview databases can store inline bytes.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at

@@ -27,11 +27,12 @@ export function useFieldSave(save: SaveTask, names: readonly string[]) {
   const [error, setError] = useState<string>();
   const latest = useRef(0);
   const send = useCallback(
-    (patch: TaskPatch) => {
+    (patch: TaskPatch, onFailure?: () => void) => {
       const n = ++latest.current;
       setError(undefined);
       save(patch).catch((err: unknown) => {
         if (n !== latest.current) return;
+        if (!(isApiError(err) && err.kind === "not-found")) onFailure?.();
         const message = fieldMessage(err, names);
         if (message !== null) setError(message);
         else if (!(isApiError(err) && err.kind === "not-found")) host.report(err, "saved");

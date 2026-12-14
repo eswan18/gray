@@ -55,7 +55,7 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
   await settle(() => screen.queryByText("Loading comments…") === null);
   /** The controls under root whose target is under 44 px: its own, or its label's for a checkbox. */
   const small = (root: HTMLElement) =>
-    [...root.querySelectorAll<HTMLElement>("button, input, select, textarea")]
+    [...root.querySelectorAll<HTMLElement>("button, input:not([hidden]), select, textarea")]
       .map((el) =>
         el instanceof HTMLInputElement && el.type === "checkbox" ? el.closest("label")! : el,
       )
