@@ -1,36 +1,12 @@
 import { ImagePlus, MessageSquarePlus } from "lucide-react";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useEffectEvent, useState, type RefObject } from "react";
 
 import { cn } from "@/ui/cn";
 
-const Zone = createContext<RefObject<HTMLElement | null> | null>(null);
-
-// The panel defines the bounds. Each editor owns its uploads and draws
-// the label over its enclosing zone, even when the editor is closed.
-export function ImageDropZone({ children, className }: { children: ReactNode; className: string }) {
-  const zone = useRef<HTMLDivElement>(null);
-  return (
-    <Zone.Provider value={zone}>
-      <div ref={zone} className={cn("relative flex min-w-0 flex-col", className)}>
-        {children}
-      </div>
-    </Zone.Provider>
-  );
-}
-
 const labels = {
-  description: "Drop into description",
-  comment: "Drop into comment",
-  details: "Drop into a new task",
+  description: "Add image to description",
+  comment: "Add image to comment",
+  details: "Add image to new task",
 };
 
 // Show every destination as soon as a file enters the window. A missed
@@ -38,17 +14,15 @@ const labels = {
 export function ImageDrop({
   field,
   receive,
-  form,
+  zone,
 }: {
   field: keyof typeof labels;
   receive: ((files: File[]) => void) | null;
-  form?: RefObject<HTMLFormElement | null>;
+  zone: RefObject<HTMLElement | null>;
 }) {
-  const panel = useContext(Zone);
-  const zone = form ?? panel;
   const [state, setState] = useState<"idle" | "ready" | "over">("idle");
   const handle = useEffectEvent((e: DragEvent, data: DataTransfer) => {
-    const target = zone?.current;
+    const target = zone.current;
     const enabled = receive && target && !target.closest("[inert], [aria-hidden=true]");
     const inside = enabled && e.target instanceof Node && target.contains(e.target);
     if (e.type === "drop") {
@@ -105,16 +79,17 @@ export function ImageDrop({
   const compact = field === "details";
   return (
     <div
+      data-image-drop=""
       className={cn(
-        "pointer-events-none absolute z-10 flex flex-col items-center rounded-xl border-2",
-        compact ? "inset-0 rounded-2xl" : "inset-2 p-3",
-        over ? "border-fg bg-raised/95" : "border-dashed border-control bg-raised/80",
+        "pointer-events-none absolute inset-0 z-40 flex flex-col items-center rounded-xl border-2 shadow-sm",
+        compact && "rounded-2xl",
+        over ? "border-fg bg-raised/95" : "border-dashed border-control bg-raised/85",
       )}
     >
       <div
         className={cn(
-          "sticky top-4 bottom-4 my-auto flex items-center gap-2 rounded-full px-4 text-small font-semibold shadow-sm",
-          compact ? "py-1" : "py-2.5 text-body",
+          "sticky top-1 bottom-1 my-auto flex items-center gap-2 rounded-full px-4 text-small font-semibold shadow-sm",
+          compact ? "py-1" : "py-2 text-body",
           over ? "bg-inverse text-on-inverse" : "bg-raised text-fg ring-1 ring-line",
         )}
       >

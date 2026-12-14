@@ -861,7 +861,7 @@ export function QuickAdd({
         "relative",
       )}
     >
-      <ImageDrop form={form} field="details" receive={sending ? null : attachments.attach} />
+      <ImageDrop zone={form} field="details" receive={sending ? null : attachments.attach} />
       {inline ? (
         <>
           {/* The details lie under the title, in its column, and More and

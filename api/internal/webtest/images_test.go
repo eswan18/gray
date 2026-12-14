@@ -69,7 +69,7 @@ func TestTaskImages(t *testing.T) {
 	}
 	h.WaitVisible(Field("Add a task"))
 	drag(Field("Add a task"))
-	h.WaitText("Drop into a new task")
+	h.WaitText("Add image to new task")
 	give(Field("Add a task"), "drop", "draft.png")
 	assert.Empty(t, h.Value(Field("Add a task")))
 	h.WaitVisible(Field("Details"))
@@ -102,11 +102,11 @@ func TestTaskImages(t *testing.T) {
 	h.Click(Button("Remove screen.png"))
 	// Both destinations are visible before the drag reaches the task.
 	drag(Field("Add a task"))
-	h.WaitText("Drop into description")
-	h.WaitText("Drop into comment")
-	drag(Role("group", "Schedule"))
-	give(Role("group", "Schedule"), "drop", "design.png")
-	h.WaitNoText("Drop into description")
+	h.WaitText("Add image to description")
+	h.WaitText("Add image to comment")
+	drag(Field("Description"))
+	give(Field("Description"), "drop", "design.png")
+	h.WaitNoText("Add image to description")
 	h.Click(Button("View design.png"))
 	h.WaitVisible(Dialog("design.png"))
 	h.Press("Escape")
@@ -118,9 +118,9 @@ func TestTaskImages(t *testing.T) {
 		d := h.Task(u, id).Description
 		return d != nil && strings.Contains(*d, "design.png") && !strings.Contains(*d, "screen.png"), nil
 	})
-	drag(Role("group", "Organize"))
-	h.WaitText("Drop into comment")
-	give(Role("group", "Organize"), "drop", "receipt.png")
+	drag(Heading("Comments"))
+	h.WaitText("Add image to comment")
+	give(Heading("Comments"), "drop", "receipt.png")
 	h.WaitFocus(Field("Add a comment"))
 	h.Press("Enter")
 	h.WaitGone(Button("Remove receipt.png"))

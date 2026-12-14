@@ -201,6 +201,22 @@
   }
 }
 
+/* The page, sticky panel and phone sheet each paint their own layers.
+   Keep the drag labels above the shade in each and clip the inner shades
+   to their panels, even when the task scrolls. */
+body:has([data-image-drop])::after,
+:is(aside, [data-phone-sheet]):has([data-image-drop])::after {
+  content: "";
+  @apply pointer-events-none fixed inset-0 z-[35] bg-scrim/40;
+}
+aside:has([data-image-drop]) {
+  z-index: 36;
+  clip-path: inset(0);
+}
+[data-phone-sheet]:has([data-image-drop]) {
+  clip-path: inset(0 round 16px 16px 0 0);
+}
+
 /* A field typed in on a phone, or on any touch screen, is at least 16 px:
    iOS zooms the page in when a field with smaller type takes focus, and
    leaves it zoomed, panned sideways, once the keyboard has gone, so that

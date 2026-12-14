@@ -51,6 +51,7 @@ export function DescriptionField({
   const [text, setText] = useState(() => draft.read());
   const [problem, setProblem] = useState<string>();
   const { error, send } = useFieldSave(save, NAMES);
+  const zone = useRef<HTMLDivElement>(null);
   const valueRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const live = useRef(editing);
@@ -113,8 +114,9 @@ export function DescriptionField({
   const message = problem ?? error;
   const described = message ? errorId : undefined;
   return (
-    <div className="flex min-w-0 flex-col items-start gap-1.5">
+    <div ref={zone} className="relative -m-2 flex min-w-0 flex-col items-start gap-1.5 p-2">
       <ImageDrop
+        zone={zone}
         field="description"
         receive={(files) => {
           if (!editing) open();

@@ -163,12 +163,12 @@ it("shows both destinations before aiming and ignores text drags and misses", as
   await user.type(comment(), "Keep this");
   const file = new File(["bytes"], "screen.png", { type: "image/png" });
   const drag = { dataTransfer: { types: ["Files"], files: [file] } };
-  const labels = () => screen.queryAllByText(/^Drop into/);
+  const labels = () => screen.queryAllByText(/^Add image to/);
   expect(fireEvent.dragOver(comment(), { dataTransfer: { types: ["text/plain"] } })).toBe(true);
   expect(labels()).toHaveLength(0);
   fireEvent.dragEnter(document.body, drag);
-  expect(screen.getByText("Drop into description")).toBeVisible();
-  expect(screen.getByText("Drop into comment")).toBeVisible();
+  expect(screen.getByText("Add image to description")).toBeVisible();
+  expect(screen.getByText("Add image to comment")).toBeVisible();
   fireEvent.dragLeave(document.body, drag);
   expect(labels()).toHaveLength(0);
   fireEvent.dragEnter(document.body, drag);
@@ -182,24 +182,43 @@ it("shows both destinations before aiming and ignores text drags and misses", as
   expect(srv.writes()).toEqual([]);
 });
 
-it.each([
-  ["Schedule", "description"],
-  ["Organize", "comment"],
-])("drops over %s into the %s draft", async (group, field) => {
+it("does not attach images dropped on Schedule or Organize", async () => {
   const { srv } = await openPanel(t, { me });
-  vi.spyOn(images, "prepareImage").mockResolvedValue("encoded");
-  const uploads = held("post", "/api/internal/images");
-  const target = screen.getByRole("group", { name: group });
+  const prepare = vi.spyOn(images, "prepareImage").mockResolvedValue("encoded");
   const file = new File(["bytes"], "screen.png", { type: "image/png" });
-  const dataTransfer = { types: ["Files"], files: [file], dropEffect: "none" };
-  fireEvent.dragOver(target, { dataTransfer });
-  expect(dataTransfer.dropEffect).toBe("copy");
-  fireEvent.drop(target, { dataTransfer });
-  expect(screen.queryByText(/^Drop into/)).toBeNull();
-  await settle(() => uploads.length === 1);
-  uploads[0].answer(ok({ id }));
-  await settle(() => screen.queryByText("Uploading image…") === null);
-  expect(button("Remove screen.png")).toBeVisible();
-  expect(readDraft(`${field}:${t.id}`)).toBe(line);
+  for (const name of ["Schedule", "Organize"]) {
+    const target = screen.getByRole("group", { name });
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "copy" };
+    fireEvent.dragOver(target, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("none");
+    expect(fireEvent.drop(target, { dataTransfer })).toBe(false);
+  }
+  expect(prepare).not.toHaveBeenCalled();
+  expect(button("Add a description")).toBeVisible();
   expect(srv.writes()).toEqual([]);
 });
+
+it.each(["description", "comment"])(
+  "drops into the %s section without aiming at a textbox",
+  async (field) => {
+    const { srv } = await openPanel(t, { me });
+    vi.spyOn(images, "prepareImage").mockResolvedValue("encoded");
+    const uploads = held("post", "/api/internal/images");
+    const target =
+      field === "description"
+        ? button("Add a description")
+        : screen.getByRole("heading", { name: "Comments" });
+    const file = new File(["bytes"], "screen.png", { type: "image/png" });
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "none" };
+    fireEvent.dragOver(target, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("copy");
+    fireEvent.drop(target, { dataTransfer });
+    expect(screen.queryByText(/^Add image to/)).toBeNull();
+    await settle(() => uploads.length === 1);
+    uploads[0].answer(ok({ id }));
+    await settle(() => screen.queryByText("Uploading image…") === null);
+    expect(button("Remove screen.png")).toBeVisible();
+    expect(readDraft(`${field}:${t.id}`)).toBe(line);
+    expect(srv.writes()).toEqual([]);
+  },
+);

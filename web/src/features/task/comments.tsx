@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare } from "lucide-react";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useComments } from "@/api/hooks";
@@ -55,13 +55,15 @@ function CommentBody({ body }: { body: string }) {
  */
 export function Comments({ task, me, layout }: TaskPieceProps) {
   const headingId = useId();
+  const zone = useRef<HTMLElement>(null);
   const comments = useComments(task.id);
   const phone = layout === "phone";
   const Heading = phone ? "h2" : "h3";
   return (
     <section
+      ref={zone}
       aria-labelledby={headingId}
-      className={cn("flex flex-col", phone ? "gap-3" : "gap-2.5")}
+      className={cn("relative -m-2 flex flex-col p-2", phone ? "gap-3" : "gap-2.5")}
     >
       {/* The heading's icon, on its line, on the fields' left edge. */}
       <div className="flex items-baseline gap-2">
@@ -98,7 +100,7 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
           ))}
         </ol>
       )}
-      <AddComment task={task} layout={layout} />
+      <AddComment task={task} layout={layout} zone={zone} />
     </section>
   );
 }
@@ -119,7 +121,15 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
  * again so that, if it was, it shows. Only the comments are read again
  * after a comment: no list of tasks shows them.
  */
-function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layout"] }) {
+function AddComment({
+  task,
+  layout,
+  zone,
+}: {
+  task: Task;
+  layout: TaskPieceProps["layout"];
+  zone: RefObject<HTMLElement | null>;
+}) {
   const qc = useQueryClient();
   const gate = useRefetchGate();
   const draft = fieldDraft(`comment:${task.id}`);
@@ -219,7 +229,7 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
   const described = problem ? errorId : undefined;
   return (
     <div className="flex flex-col items-stretch gap-2">
-      <ImageDrop field="comment" receive={add.isPending ? null : attachments.attach} />
+      <ImageDrop zone={zone} field="comment" receive={add.isPending ? null : attachments.attach} />
       <textarea
         aria-label="Add a comment"
         placeholder="Add a comment…"
