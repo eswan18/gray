@@ -125,10 +125,8 @@ export function useProjectMenu(
         role="listbox"
         aria-label="Projects"
         id={id}
-        className={cn(
-          "mt-1 max-h-52 overflow-y-auto rounded-xl border border-line bg-raised p-1 text-sm shadow-lg",
-          inline && "absolute left-0 top-full z-20 w-full max-w-sm",
-        )}
+        // Closing on blur must not move More or Add between pointer down and click.
+        className="absolute left-0 top-full z-20 mt-1 max-h-52 w-full max-w-sm overflow-y-auto rounded-xl border border-line bg-raised p-1 text-sm shadow-lg"
       >
         {suggestions.options.map(({ id: projectId, name, token }, i) => (
           <button

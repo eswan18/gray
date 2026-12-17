@@ -425,7 +425,7 @@ func TestQuickAddFollowsTheScreen(t *testing.T) {
 		{"/today", "On Today", "On Today", w.personal, &today},
 		{"/upcoming", "On Upcoming", "On Upcoming", w.personal, nil},
 		{"/projects/" + w.work.ID.String(), "On Work", "On Work", w.work.ID, nil},
-		{"/projects/" + w.work.ID.String(), "Elsewhere /Personal", "Elsewhere", w.personal, nil},
+		{"/projects/" + w.work.ID.String(), "Elsewhere /Per", "Elsewhere", w.personal, nil},
 		{"/filters/" + w.week.ID.String(), "On the filter", "On the filter", w.personal, nil},
 	}
 	check := func(c struct {
@@ -447,6 +447,13 @@ func TestQuickAddFollowsTheScreen(t *testing.T) {
 		h.WaitVisible(Field("Add a task"))
 		h.WaitVisible(RailLink("Side project"))
 		h.Type(Field("Add a task"), c.typed)
+		if c.typed != c.title {
+			// Return accepts the suggestion first. Only the next Return adds the task.
+			h.WaitVisible(Role("option", "Personal"))
+			h.Press("Enter")
+			h.WaitGone(Role("listbox", "Projects"))
+			assert.Equal(t, "Elsewhere /Personal ", h.Value(Field("Add a task")))
+		}
 		h.Press("Enter")
 		h.WaitText("Added “" + c.title + "”")
 		check(c)
