@@ -1,3 +1,4 @@
+import { projectSuggestions } from "./project-suggestions";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useLabels, useProjects } from "@/api/hooks";
@@ -37,6 +38,8 @@ export const STATUS_PAUSE = 1000;
 
 /** Quick add's reading of its line. */
 export interface Typed {
+  suggestions: ReturnType<typeof projectSuggestions>;
+  dismissSuggestions(): void;
   /** The parse, against today and now, the lists as far as they have come, and More's values. */
   result: Result;
   /** The chips, in their fixed order, pending names among them. */
@@ -177,6 +180,8 @@ export function useTyped(
   // last key or a move within that word; null when none is.
   // A new object for each key, so that the pause starts again.
   const [typing, setTyping] = useState<{ caret: number } | null>(null);
+  // The menu stays open when the pause timer finishes a note.
+  const [completionAt, setCompletionAt] = useState<number | null>(null);
   const scanned = useMemo(() => scan(text, kept), [text, kept]);
   const need = needs(scanned, given);
   const def = defaultProjectId(me, screenProjectId);
@@ -285,6 +290,8 @@ export function useTyped(
 
   return {
     result,
+    suggestions: projectSuggestions(scanned, completionAt, projectList),
+    dismissSuggestions: () => setCompletionAt(null),
     chips,
     pending,
     notes,
@@ -294,6 +301,7 @@ export function useTyped(
     status: enterPressed && pending ? STILL_LOOKING : said,
     context,
     keep(texts) {
+      setCompletionAt(null);
       const next = [...kept, ...texts];
       setKept(next);
       writeDraft(draft, text, next, details);
@@ -302,6 +310,7 @@ export function useTyped(
       setTyping(null);
     },
     textChanged(next, typedAt = null) {
+      setCompletionAt(typedAt);
       setTyping(typedAt === null ? null : { caret: typedAt });
       // Which kept texts a marker of next has needs no list (a name word
       // is compared before it is looked up), only today.
@@ -322,6 +331,7 @@ export function useTyped(
       writeDraft(draft, next, left, details);
     },
     caretMoved(caret) {
+      if (caret !== completionAt) setCompletionAt(null);
       setTyping((t) => {
         if (t === null || caret === t.caret) return t;
         const word = wordAt(scanned.words, t.caret);
@@ -331,6 +341,7 @@ export function useTyped(
       });
     },
     finish() {
+      setCompletionAt(null);
       setTyping(null);
     },
     sayNow() {
@@ -347,10 +358,12 @@ export function useTyped(
       setSaid(whole);
     },
     clear() {
+      setCompletionAt(null);
       setKept([]);
       setTyping(null);
     },
     replace(next) {
+      setCompletionAt(null);
       setKept([]);
       writeDraft(draft, next, [], details);
     },

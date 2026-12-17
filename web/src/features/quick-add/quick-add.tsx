@@ -1,3 +1,4 @@
+import { useProjectMenu } from "./project-suggestions";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, CornerDownLeft, Plus } from "lucide-react";
 import {
@@ -389,10 +390,19 @@ export function QuickAdd({
     });
   }
 
+  const projectsMenu = useProjectMenu(
+    typed.suggestions,
+    input,
+    change,
+    typed.dismissSuggestions,
+    inline,
+  );
+
   /** The text changed: caret is where the person typed it, or null for a paste or a fill. */
   function change(value: string, caret: number | null = null) {
     setText(value);
     // Kept as the draft, with the texts put back (useTyped).
+    projectsMenu.reset();
     typed.textChanged(value, caret);
     clearErrors("title");
     setTextErrors({});
@@ -575,6 +585,7 @@ export function QuickAdd({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (projectsMenu.handleKey(e)) return;
     if (e.key === "Escape") {
       // Leaves the field. In the sheet Escape is the dialog's, which closes
       // and puts focus back where it was; a blur there would drop focus
@@ -640,33 +651,37 @@ export function QuickAdd({
     (choice.labelIds.length > 0 ? 1 : 0);
 
   const field = (
-    <input
-      ref={input}
-      type="text"
-      aria-label="Add a task"
-      placeholder={placeholderOf(screen)}
-      value={text}
-      onChange={(e) => change(e.target.value, typedAt(e.target, e.nativeEvent))}
-      // The caret's moves and the field's blur finish the word being typed (useTyped).
-      onSelect={(e) => typed.caretMoved(caretOf(e.currentTarget))}
-      onBlur={() => typed.finish()}
-      onKeyDown={onKeyDown}
-      onPaste={onPaste}
-      readOnly={sending}
-      autoComplete="off"
-      enterKeyHint="done"
-      aria-keyshortcuts={inline && !phone ? "n" : undefined}
-      aria-invalid={titleError ? true : undefined}
-      aria-describedby={described || undefined}
-      // Inline, the field is framed, and its focus drawn on the frame
-      // (ui/field-frame.ts); in the sheet it is its own box, ringed.
-      data-framed-field={inline ? "" : undefined}
-      className={cn(
-        "min-w-0 text-[15px] text-fg placeholder:text-muted",
-        inline ? [framedField, "w-full"] : [control, "w-full px-3"],
-        phone && "min-h-11",
-      )}
-    />
+    <div className="relative min-w-0">
+      <input
+        {...projectsMenu.attributes}
+        ref={input}
+        type="text"
+        aria-label="Add a task"
+        placeholder={placeholderOf(screen)}
+        value={text}
+        onChange={(e) => change(e.target.value, typedAt(e.target, e.nativeEvent))}
+        // The caret's moves and the field's blur finish the word being typed (useTyped).
+        onSelect={(e) => typed.caretMoved(caretOf(e.currentTarget))}
+        onBlur={() => typed.finish()}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+        readOnly={sending}
+        autoComplete="off"
+        enterKeyHint="done"
+        aria-keyshortcuts={inline && !phone ? "n" : undefined}
+        aria-invalid={titleError ? true : undefined}
+        aria-describedby={described || undefined}
+        // Inline, the field is framed, and its focus drawn on the frame
+        // (ui/field-frame.ts); in the sheet it is its own box, ringed.
+        data-framed-field={inline ? "" : undefined}
+        className={cn(
+          "min-w-0 text-[15px] text-fg placeholder:text-muted",
+          inline ? [framedField, "w-full"] : [control, "w-full px-3"],
+          phone && "min-h-11",
+        )}
+      />
+      {projectsMenu.menu}
+    </div>
   );
 
   // Under the title, and next after it in Tab's order, so that Tab reaches
