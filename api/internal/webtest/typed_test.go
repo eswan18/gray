@@ -77,12 +77,11 @@ func TestTypedEntry(t *testing.T) {
 	assert.Empty(t, h.Value(field))
 	assert.Zero(t, h.Count(chips), "the chips go with the text")
 
-	// A project nobody has: its word stays in the title, and a note says why
-	// once a space has finished the word (TestTypedNamesWaitForTheirWord).
+	// Unmatched project words stay in the title without a note.
 	h.Type(field, "Fix sink /Hoem ")
-	h.WaitText("No project is called “Hoem”, so “/Hoem” stays in the title.")
+	assert.NotContains(t, h.Description(field), "No project is called")
 	assert.Zero(t, h.Count(chips))
-	h.Axe("quick add with a note")
+	h.Axe("quick add with an unmatched project")
 	h.SetInputValue(field, "")
 
 	// Two priorities: refused, said in an alert, and nothing is sent.
@@ -200,9 +199,8 @@ func (tab *Tab) noNoteWhileTyping(typed string) {
 // TestTypedNamesWaitForTheirWord: a note waits for its word. A real
 // project's name typed letter by letter, the projects already read, passes
 // through /H, /Ho and /Hom, none a project, and shows no note at any state
-// on the way; an unknown name shows none either until a space is typed after
-// it, and then its note, which describes the field. Enter adds the task with
-// the unknown name in its title.
+// on the way. Unmatched project names stay silently in the title.
+// A label's note still appears when the caret leaves its word.
 func TestTypedNamesWaitForTheirWord(t *testing.T) {
 	h := New(t)
 	h.Go("/")
@@ -225,13 +223,11 @@ func TestTypedNamesWaitForTheirWord(t *testing.T) {
 	h.noNoteWhileTyping("Fix sink /Home")
 	h.WaitVisible(keepHome)
 
-	const hoem = "No project is called “Hoem”, so “/Hoem” stays in the title."
 	h.recordNotes()
 	h.Type(field, " /Hoem")
 	h.noNoteWhileTyping(" /Hoem")
 	h.Type(field, " ")
-	h.WaitText(hoem)
-	assert.Contains(t, h.Description(field), hoem, "the note describes the field once shown")
+	assert.NotContains(t, h.Description(field), "No project is called")
 
 	h.Press("Enter")
 	h.WaitText("Added “Fix sink /Hoem”")
@@ -242,12 +238,12 @@ func TestTypedNamesWaitForTheirWord(t *testing.T) {
 	// The caret moved out of the word by the arrows finishes it too: the
 	// browser's own selection, not a test's.
 	h.recordNotes()
-	h.Type(field, "Call /Wrok")
-	h.noNoteWhileTyping("Call /Wrok")
-	for range len("/Wrok") {
+	h.Type(field, "Call /Home +nope")
+	h.noNoteWhileTyping("Call /Home +nope")
+	for range len("+nope") {
 		h.Press("ArrowLeft")
 	}
-	h.WaitText("No project is called “Wrok”, so “/Wrok” stays in the title.")
+	h.WaitText("Home has no label “nope”, so “+nope” stays in the title.")
 	h.SetInputValue(field, "")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

@@ -296,9 +296,7 @@ describe("only what was read", () => {
   it("leaves More its own for a name that names nothing", async () => {
     const { user } = setup();
     typeLine("Fix sink /Hoem");
-    await screen.findByText(
-      sentence("No project is called “Hoem”, so “/Hoem” stays in the title."),
-    );
+    await waitFor(() => expect(screen.queryByText(/^Looking up/)).toBeNull());
     await openMore(user);
     expect(projectSelect()).toHaveValue(personal.id);
     expect(projectSelect()).toBeEnabled();

@@ -13,7 +13,7 @@ import { home, personal, serveWorld, TODAY, typist } from "@/test/typed-world";
 /**
  * A note waits for its word: while the person is
  * typing the words a note is about, it is not shown, described or said,
- * so that typing /Home passes through no "No project is called “Hom”". It
+ * so that typing +health passes through no note for +he. It
  * shows once the word is finished: white space after it, the caret moved
  * out of it, the field left, a pause, or Enter, which says it at once. A
  * paste or a fill is no typing: its notes show at once. Chips never wait,
@@ -87,6 +87,8 @@ function setup({
 
 /** The projects and Home's labels, read once, then a blank field: the lookups a line needs are at hand. */
 async function readTheLists() {
+  fill("x +health");
+  await settle(() => screen.queryByText("Label: health") !== null);
   fill("x /Home +plumbing");
   await settle(() => screen.queryByText("Label: plumbing") !== null);
   fill("");
@@ -111,7 +113,7 @@ async function typeKeys(user: ReturnType<typeof screenUser>, text: string) {
   return steps;
 }
 
-const hoem = "No project is called “Hoem”, so “/Hoem” stays in the title.";
+const missingLabel = "Personal has no label “nope”, so “+nope” stays in the title.";
 
 for (const layout of ["desktop", "phone"] as const) {
   describe(`typing (${layout})`, () => {
@@ -137,15 +139,15 @@ for (const layout of ["desktop", "phone"] as const) {
       const { user } = setup({ layout });
       await readTheLists();
       await user.click(field());
-      const steps = await typeKeys(user, "Fix sink /Hoem");
+      const steps = await typeKeys(user, "Fix sink +nope");
       expect(steps.flatMap((s) => s.notes)).toEqual([]);
       expect(description()).toBe("");
       await user.keyboard(" ");
-      expect(shownNotes()).toEqual([hoem]);
-      expect(description()).toBe(hoem);
+      expect(shownNotes()).toEqual([missingLabel]);
+      expect(description()).toBe(missingLabel);
       expect(status()).toHaveTextContent(/^$/);
       await act(() => vi.advanceTimersByTimeAsync(STATUS_PAUSE));
-      expect(status()).toHaveTextContent(hoem);
+      expect(status()).toHaveTextContent(missingLabel);
     });
   });
 }
@@ -155,73 +157,75 @@ describe("a word is finished", () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix /Hoem");
+    await user.keyboard("Fix +nope");
     expect(shownNotes()).toEqual([]);
     // Within the word: still being typed.
     await user.keyboard("{ArrowLeft}{ArrowLeft}");
     expect(shownNotes()).toEqual([]);
     // Out of it, into "Fix": finished.
     await user.keyboard("{Home}");
-    expect(shownNotes()).toEqual([hoem]);
-    expect(description()).toBe(hoem);
+    expect(shownNotes()).toEqual([missingLabel]);
+    expect(description()).toBe(missingLabel);
     // Back to its end, by a key or a click: nothing typed, it stays.
     await user.keyboard("{End}");
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     await user.pointer({ target: field(), offset: 7, keys: "[MouseLeft]" });
     expect(field().selectionStart).toBe(7);
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     // Edited: being typed again, until it is left.
     await user.keyboard("{End}{Backspace}");
     expect(shownNotes()).toEqual([]);
     expect(description()).toBe("");
-    await user.keyboard("m");
+    await user.keyboard("e");
     expect(shownNotes()).toEqual([]);
     // Selecting a range is not typing.
     await user.tripleClick(field());
-    expect(field().selectionEnd).toBe("Fix /Hoem".length);
-    expect(shownNotes()).toEqual([hoem]);
+    expect(field().selectionEnd).toBe("Fix +nope".length);
+    expect(shownNotes()).toEqual([missingLabel]);
   });
 
   it("as the field loses focus: Tab, or Escape, which leaves the inline field", async () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix /Hoem");
+    await user.keyboard("Fix +nope");
     await user.tab();
     expect(screen.getByRole("textbox", { name: "Details" })).toHaveFocus();
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     await user.click(field());
     await user.keyboard("x");
     expect(shownNotes()).toEqual([]);
     await user.keyboard("{Escape}");
     expect(field()).not.toHaveFocus();
-    expect(shownNotes()).toEqual(["No project is called “Hoemx”, so “/Hoemx” stays in the title."]);
+    expect(shownNotes()).toEqual([
+      "Personal has no label “nopex”, so “+nopex” stays in the title.",
+    ]);
   });
 
   it("as a chip's × is pressed, though a tap left the field its focus (Safari's buttons take none)", async () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix p2 /Hoem");
+    await user.keyboard("Fix p2 +nope");
     expect(shownNotes()).toEqual([]);
     // A press with no focus moved, as a tap on Safari gives.
     fireEvent.click(screen.getByRole("button", { name: "Keep “p2” in the title" }));
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
   });
 
   it("as typing pauses: shown after the pause, said a pause later, and held again by the next key in its word", async () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix /Hoem");
+    await user.keyboard("Fix +nope");
     await act(() => vi.advanceTimersByTimeAsync(STATUS_PAUSE - 1));
     expect(shownNotes()).toEqual([]);
     expect(status()).toHaveTextContent(/^$/);
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(shownNotes()).toEqual([hoem]);
-    expect(description()).toBe(hoem);
+    expect(shownNotes()).toEqual([missingLabel]);
+    expect(description()).toBe(missingLabel);
     await act(() => vi.advanceTimersByTimeAsync(STATUS_PAUSE));
-    expect(status()).toHaveTextContent(hoem);
+    expect(status()).toHaveTextContent(missingLabel);
     await user.keyboard("{Backspace}");
     expect(shownNotes()).toEqual([]);
     expect(description()).toBe("");
@@ -231,26 +235,26 @@ describe("a word is finished", () => {
     const answer = deferred();
     const posts: Seen[] = answers("post", "/api/v1/tasks", async () => {
       await answer.promise;
-      return ok(task({ title: "Fix sink /Hoem" }))();
+      return ok(task({ title: "Fix sink +nope" }))();
     });
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix sink p1 /Hoem");
+    await user.keyboard("Fix sink p1 +nope");
     expect(shownNotes()).toEqual([]);
     enter();
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     // Said now, not after the pause: the line is about to be added.
-    const said = `Read from the title: priority 1. ${hoem}`;
+    const said = `Read from the title: priority 1. ${missingLabel}`;
     expect(status()).toHaveTextContent(said);
     expect(description()).toBe(said);
     await settle(() => posts.length === 1);
     expect(JSON.parse(posts[0].body)).toEqual({
-      title: "Fix sink /Hoem",
+      title: "Fix sink +nope",
       project_id: personal.id,
       priority: 1,
     });
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     answer.resolve();
     await settle(() => field().value === "");
     expect(shownNotes()).toEqual([]);
@@ -264,15 +268,15 @@ describe("a word is finished", () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.keyboard("Fix p1 p2 /Hoem");
+    await user.keyboard("Fix p1 p2 +nope");
     enter();
     const refused = "The title has two priorities, “p1” and “p2”. Keep one.";
     expect(screen.getByRole("alert")).toHaveTextContent(refused);
-    expect(shownNotes()).toEqual([hoem]);
+    expect(shownNotes()).toEqual([missingLabel]);
     expect(status()).toHaveTextContent(/^$/);
     await act(() => vi.advanceTimersByTimeAsync(STATUS_PAUSE));
     expect(status()).toHaveTextContent(
-      `Read from the title: priority 1, priority 2. ${hoem} ${refused}`,
+      `Read from the title: priority 1, priority 2. ${missingLabel} ${refused}`,
     );
     expect(posts).toHaveLength(0);
   });
@@ -299,21 +303,23 @@ describe("no word is being typed", () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    await user.paste("Fix /Hoem");
-    expect(shownNotes()).toEqual([hoem]);
-    expect(description()).toBe(hoem);
+    await user.paste("Fix +nope");
+    expect(shownNotes()).toEqual([missingLabel]);
+    expect(description()).toBe(missingLabel);
     fill("");
-    await user.paste("Fix\n/Hoem");
-    expect(field()).toHaveValue("Fix /Hoem");
-    expect(shownNotes()).toEqual([hoem]);
+    await user.paste("Fix\n+nope");
+    expect(field()).toHaveValue("Fix +nope");
+    expect(shownNotes()).toEqual([missingLabel]);
   });
 
   it("in a restored draft", async () => {
-    writeDraft("quick-add", "Fix sink /Hoem");
+    writeDraft("quick-add", "Fix sink +nope");
     setup();
+    const missingLabel =
+      "Your personal project has no label “nope”, so “+nope” stays in the title.";
     await settle(() => shownNotes().length > 0);
-    expect(shownNotes()).toEqual([hoem]);
-    expect(description()).toBe(hoem);
+    expect(shownNotes()).toEqual([missingLabel]);
+    expect(description()).toBe(missingLabel);
   });
 });
 
@@ -341,22 +347,24 @@ describe("the phone's add sheet", () => {
     await settle(() => addButton() !== null);
     await openSheet(user);
 
+    const missingLabel = "Home has no label “nope”, so “+nope” stays in the title.";
     const steps = await typeKeys(user, "Fix /H");
     // The projects come while the word is still being typed.
-    await settle(() => screen.queryByText(/^Looking up/) === null);
-    steps.push(...(await typeKeys(user, "ome /Hoem")));
+    await settle(() => screen.queryAllByText(/^Looking up/).length === 0);
+    steps.push(...(await typeKeys(user, "ome +nope")));
     expect(steps.flatMap((s) => s.notes)).toEqual([]);
     expect(screen.getByText("Project: Home")).toBeInTheDocument();
+    await settle(() => screen.queryAllByText(/^Looking up/).length === 0);
     await user.keyboard(" ");
-    expect(shownNotes()).toEqual([hoem]);
-    expect(description()).toBe(`Read from the title: project Home. ${hoem}`);
+    expect(shownNotes()).toEqual([missingLabel]);
+    expect(description()).toBe(`Read from the title: project Home. ${missingLabel}`);
 
     // Closed unsent, the text is kept; opened again, it is a draft restored.
     await user.keyboard("{Escape}");
     await settle(() => screen.queryByRole("dialog") === null);
     await openSheet(user);
-    expect(field()).toHaveValue("Fix /Home /Hoem ");
-    expect(shownNotes()).toEqual([hoem]);
+    expect(field()).toHaveValue("Fix /Home +nope ");
+    expect(shownNotes()).toEqual([missingLabel]);
   });
 });
 
@@ -372,7 +380,7 @@ describe("what waits", () => {
       ...Array<string[]>("Water plants every 0 days".length).fill([]),
       ...Array<string[]>(" +health".length).fill([repeat]),
     ]);
-    await settle(() => screen.queryByText(/^Looking up/) === null);
+    await settle(() => screen.queryAllByText(/^Looking up/).length === 0);
     expect(shownNotes()).toEqual([repeat]);
     await user.keyboard(" ");
     expect(shownNotes()).toEqual([
@@ -396,11 +404,11 @@ describe("what waits", () => {
     const { user } = setup();
     await readTheLists();
     await user.click(field());
-    const steps = await typeKeys(user, 'Plan /"Side Project"');
+    const steps = await typeKeys(user, 'Plan +"Side Project"');
     expect(steps.flatMap((s) => s.notes)).toEqual([]);
     await user.keyboard(" ");
     expect(shownNotes()).toEqual([
-      'No project is called “Side Project”, so “/"Side Project"” stays in the title.',
+      'Personal has no label “Side Project”, so “+"Side Project"” stays in the title.',
     ]);
   });
 
@@ -496,14 +504,14 @@ it("sends on Enter exactly what a line sends with no word being typed, wherever 
     return posts[before].body;
   }
 
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 100; i++) {
     const line = Array.from({ length: 1 + g.below(5) }, () => g.pick(PIECES)).join(" ");
     const points = Array.from(line);
     const caret = points.slice(0, g.below(points.length + 1)).join("").length;
 
     // Filled: no word being typed, as every line was before notes waited.
     fill(line);
-    await settle(() => screen.queryByText(/^Looking up/) === null);
+    await settle(() => screen.queryAllByText(/^Looking up/).length === 0);
     const filled = shownNotes();
     const sent = await sendNow();
     if (sent !== null) sends++;
@@ -512,6 +520,7 @@ it("sends on Enter exactly what a line sends with no word being typed, wherever 
     typeAt(line, caret);
     expect(screen.queryByText(/^Looking up/), line).toBeNull();
     if (shownNotes().length < filled.length) waited++;
+    if (screen.queryByRole("listbox")) fireEvent.keyDown(field(), { key: "Escape" });
     const sentTyped = await sendNow(() => {
       // Enter finishes the word: every note shows, as in the filled line.
       expect(shownNotes(), line).toEqual(filled);

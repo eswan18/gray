@@ -210,14 +210,10 @@ it("refuses labels chosen under More once the task goes to another project", asy
   expect(bodyOf(posts[0]).label_ids).toEqual([health.id, errand.id]);
 });
 
-it("sends an unknown project's word as title text, the note shown before", async () => {
+it("sends an unknown project's word as title text, without a note", async () => {
   const { posts } = setup();
   typeLine("Fix sink /Hoem");
-  expect(
-    await screen.findByText(
-      sentence("No project is called “Hoem”, so “/Hoem” stays in the title."),
-    ),
-  ).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/^Looking up/)).toBeNull());
   enter();
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(bodyOf(posts[0])).toEqual({ title: "Fix sink /Hoem", project_id: personal.id });
