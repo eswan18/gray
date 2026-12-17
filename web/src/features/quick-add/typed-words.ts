@@ -211,7 +211,7 @@ function projectWords(id: string, ctx: Context, capital: boolean): Phrase {
 }
 
 /**
- * A note in the web's words, or null for a not-looked-up note,
+ * Unmatched project words stay silently in the title. Also skip a not-looked-up note,
  * whose words depend on whether its list failed (failedNote). points are
  * the line's code points, split once (Scanned.points), for the whole phrase
  * of a repeat that names no period.
@@ -219,7 +219,7 @@ function projectWords(id: string, ctx: Context, capital: boolean): Phrase {
 export function noteWords(note: Note, points: readonly string[], ctx: Context): Phrase | null {
   switch (note.kind) {
     case "unknown-project":
-      return phrase`No project is called “${note.name}”, so “${note.text}” stays in the title.`;
+      return null;
     case "ambiguous-project":
       return phrase`More than one project is called “${note.name}”, so “${note.text}” stays in the title.`;
     case "unknown-label":

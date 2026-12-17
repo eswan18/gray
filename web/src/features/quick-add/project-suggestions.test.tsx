@@ -2,7 +2,8 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 
 import { QuickAdd } from "./quick-add";
-import { project } from "@/test/fixtures";
+import { answers, ok } from "@/test/http";
+import { project, task } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { fakeClockForScreens, screenUser, settle } from "@/test/task-panel";
@@ -79,4 +80,19 @@ it("ignores paths and escaped words and lets Escape dismiss without leaving the 
   expect(menu()).toBeNull();
   await user.keyboard(" \\/ho");
   expect(menu()).toBeNull();
+});
+
+it("uses Return to accept the highlighted project and only submits on a second press", async () => {
+  const posts = answers("post", "/api/v1/tasks", ok(task()));
+  const { field, user } = await setup();
+  await user.keyboard("Fix sink /ho");
+  await settle(() => !!menu());
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(field).toHaveValue('Fix sink /"Home Repairs" ');
+  expect(menu()).toBeNull();
+  expect(posts).toHaveLength(0);
+  await user.keyboard("{Enter}");
+  await settle(() => field.value === "");
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0].body).title).toBe("Fix sink");
 });

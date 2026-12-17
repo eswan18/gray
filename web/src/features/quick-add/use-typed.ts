@@ -137,7 +137,7 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
  *     kept texts no marker has any more are dropped as the text changes.
  *   - A note waits for its word: while the person types the
  *     words a note is about, it is not shown, nor in the summary, so that
- *     typing /Home passes through no note about /H, /Ho and /Hom. It shows
+ *     typing +health passes through no note about +h or +he. It shows
  *     once the word is finished: the caret leaves it (white space typed
  *     after it among the ways), the field loses focus, typing pauses for
  *     STATUS_PAUSE ms, or Enter is pressed. Only typing starts a word: a

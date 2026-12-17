@@ -281,14 +281,10 @@ it("notes a # word that names no label in the words typed, and reads nothing of 
 it("says why words that looked like a marker stay in the title, quietly, and a refusal without interrupting", async () => {
   setup();
   typeLine("Fix sink /Hoem");
-  expect(
-    await screen.findByText(
-      sentence("No project is called “Hoem”, so “/Hoem” stays in the title."),
-    ),
-  ).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/^Looking up/)).toBeNull());
   expect(chipList()).toBeNull();
-  // The note describes the field too.
-  expect(description()).toBe("No project is called “Hoem”, so “/Hoem” stays in the title.");
+  expect(description()).toBe("");
+  expect(screen.queryByText(/^No project is called/)).toBeNull();
   typeLine("Party due feb 30");
   expect(
     screen.getByText(sentence("“feb 30” isn't a date, so it stays in the title.")),
@@ -408,10 +404,10 @@ for (const theme of ["light", "dark"] as const) {
     it(`has no violations axe can find with chips, a note and a refusal (${theme}, ${layout})`, async () => {
       setMedia({ dark: theme === "dark" });
       setup(layout);
-      typeLine("Call dentist due tom 2pm p2 p1 +health /Hoem");
+      typeLine("Call dentist due tom 2pm p2 p1 +health /Hoem +nope");
       await screen.findByText("Label: health");
       await screen.findByText(
-        sentence("No project is called “Hoem”, so “/Hoem” stays in the title."),
+        sentence("Personal has no label “nope”, so “+nope” stays in the title."),
       );
       const { violations } = await axe.run(document.body, {
         rules: { "color-contrast": { enabled: false } },

@@ -84,10 +84,7 @@ export function useProjectMenu(
   function handleKey(e: KeyboardEvent<HTMLInputElement>) {
     if (
       !suggestions ||
-      e.shiftKey ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.altKey ||
+      (e.key !== "Enter" && (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) ||
       e.nativeEvent.isComposing ||
       e.keyCode === 229
     )
@@ -98,8 +95,9 @@ export function useProjectMenu(
       case "ArrowUp":
         setIndex((active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
         break;
+      case "Enter":
       case "Tab":
-        accept(options[active].token);
+        if (!e.repeat) accept(options[active].token);
         break;
       case "Escape":
         dismiss();

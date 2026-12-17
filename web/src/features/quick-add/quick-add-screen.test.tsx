@@ -61,6 +61,9 @@ describe("on a project's screen", () => {
     await user.type(field(), "Call mum /Personal");
     await screen.findByRole("button", { name: "Keep “/Personal” in the title" });
     enter();
+    expect(field()).toHaveValue("Call mum /Personal ");
+    expect(posts).toHaveLength(0);
+    enter();
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(body(posts)).toEqual({ title: "Call mum", project_id: PERSONAL_PROJECT_ID });
   });
