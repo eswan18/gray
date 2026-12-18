@@ -221,3 +221,21 @@ func TestPhoneScrollFromARow(t *testing.T) {
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
+
+// Pull from a swipeable row to see a task created by another client.
+func TestPhonePullToRefresh(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("pullrefresh")
+	today := h.Me(u).Today
+	h.CreateTask(u, wire.TaskCreate{Title: "Read mail", DueDate: &today})
+	h.Phone()
+	h.Go("/")
+	row := Row("Read mail")
+	h.WaitVisible(row)
+	h.CreateTask(u, wire.TaskCreate{Title: "Call back", DueDate: &today})
+	assert.Zero(t, h.Count(Row("Call back")))
+	h.DragVertically(row, 120)
+	h.WaitVisible(Row("Call back"))
+	h.WaitVisible(row)
+	h.RequireCleanConsole()
+}

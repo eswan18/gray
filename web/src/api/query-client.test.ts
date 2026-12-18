@@ -167,3 +167,15 @@ it("refetches the stale home when the network comes back, but not while the gate
   release();
   stop();
 });
+
+it("refreshes a restored page without double-fetching on the initial pageshow", async () => {
+  const { fetches, stop } = watch(keys.home);
+  await flush();
+  window.dispatchEvent(new PageTransitionEvent("pageshow"));
+  await flush();
+  expect(fetches).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await flush();
+  expect(fetches).toHaveBeenCalledTimes(2);
+  stop();
+});
