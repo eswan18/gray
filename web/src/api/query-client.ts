@@ -18,9 +18,15 @@ export function rollsForward(key: QueryKey): boolean {
 function listenForFocus(): void {
   focusManager.setEventListener((onFocus) => {
     const listener = () => onFocus();
+    // A back/forward cache restore can resume the same document.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) onFocus();
+    };
+    window.addEventListener("pageshow", restored);
     window.addEventListener("focus", listener);
     document.addEventListener("visibilitychange", listener);
     return () => {
+      window.removeEventListener("pageshow", restored);
       window.removeEventListener("focus", listener);
       document.removeEventListener("visibilitychange", listener);
     };

@@ -1,10 +1,11 @@
-import type { MouseEvent } from "react";
+import { useRef, type MouseEvent } from "react";
 import { Outlet, useMatch } from "react-router";
 
 import { SessionGate } from "@/features/session/session-gate";
 import { Rail } from "@/features/rail/rail";
 import { RailProvider } from "@/features/rail/rail-host";
 import { focusMain } from "@/features/shell/focus-main";
+import { TaskRefresh } from "@/features/shell/task-refresh";
 import { Header } from "@/features/shell/header";
 import { OfflineBanner } from "@/features/shell/offline-banner";
 import { PendingScreen, PhoneAddSkeleton } from "@/features/shell/pending";
@@ -91,6 +92,7 @@ function SkipLink() {
  */
 function SignedIn() {
   const layout = useLayout();
+  const main = useRef<HTMLElement>(null);
   const pending = useSessionPending();
   const phone = layout === "phone";
   const taskId = useMatch("/task/:id")?.params.id;
@@ -122,12 +124,14 @@ function SignedIn() {
                 <div className="flex min-w-0 flex-1">
                   {phone ? null : <Rail />}
                   <main
+                    ref={main}
                     id="main"
                     tabIndex={-1}
                     aria-label="Tasks"
                     inert={over}
                     className="min-w-0 flex-1 outline-none"
                   >
+                    {!pending && <TaskRefresh main={main} phone={phone} />}
                     <div
                       className={cn(
                         "flex flex-col",
