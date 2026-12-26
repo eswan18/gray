@@ -760,7 +760,7 @@ describe("When overdue", () => {
       <OverdueField
         task={makeTask({ overdue_mode: mode })}
         layout="desktop"
-        overdue={{ send: vi.fn(), error: undefined }}
+        overdue={{ send: vi.fn(), error: undefined, refuse: vi.fn() }}
       />,
     );
     expect(screen.getByText("When overdue")).toBeInTheDocument();
@@ -777,7 +777,11 @@ describe("When overdue", () => {
       const save = vi.fn(async () => undefined);
       const task = repeats ? repeating("FREQ=DAILY") : makeTask();
       render(
-        <OverdueField task={task} layout="phone" overdue={{ send: save, error: undefined }} />,
+        <OverdueField
+          task={task}
+          layout="phone"
+          overdue={{ send: save, error: undefined, refuse: vi.fn() }}
+        />,
       );
 
       await user.click(screen.getByRole("button", { name: "When overdue: Stays overdue, change" }));

@@ -21,6 +21,11 @@ export function fieldMessage(err: unknown, names: readonly string[]): string | n
  * any other failure goes to the host's report, except not found, for
  * which the panel closes (TaskView). A message from an earlier edit of the
  * field is dropped once a later one is sent.
+ *
+ * refuse says, in the same place, why an edit was not sent at all (a lead
+ * that is no number of days), or takes that back with undefined: the
+ * picker it was typed in may have closed, and the message is then beside
+ * the field, as the server's would be.
  */
 export function useFieldSave(save: SaveTask, names: readonly string[]) {
   const host = useTaskPanelHost();
@@ -40,5 +45,5 @@ export function useFieldSave(save: SaveTask, names: readonly string[]) {
     },
     [save, names, host],
   );
-  return { error, send };
+  return { error, send, refuse: setError };
 }

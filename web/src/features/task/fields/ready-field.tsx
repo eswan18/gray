@@ -1,10 +1,10 @@
 import { Hourglass } from "lucide-react";
 import { useState, type RefObject } from "react";
 
-import type { DateString, Task, TaskPatch } from "@/api/types.gen";
+import type { DateString, Task } from "@/api/types.gen";
 import { dateText } from "@/lib/dates";
 import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
-import { ReadyBody } from "@/features/task/pickers/due-picker";
+import { ReadyBody, type FieldSend } from "@/features/task/pickers/due-picker";
 import { leadText, MAX_LEAD_DAYS, readyOn } from "@/lib/repeat";
 
 export const BAD_LEAD = `Enter a whole number of days from 0 to ${MAX_LEAD_DAYS.toLocaleString("en-US")}.`;
@@ -52,7 +52,7 @@ export function ReadyField({
   today: DateString;
   layout: FieldLayout;
   /** The ready date's or lead's save, which the Schedule group's "+ Ready date" shares. */
-  ready: { error: string | undefined; send(patch: TaskPatch): void };
+  ready: FieldSend;
   valueRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = useState(false);
@@ -77,6 +77,7 @@ export function ReadyField({
             layout={layout}
             send={ready.send}
             error={ready.error}
+            refuse={ready.refuse}
             onDone={() => setOpen(false)}
           />
         ),

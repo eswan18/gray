@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
 import { X } from "lucide-react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { DateString, Task, TaskPatch, User } from "@/api/types.gen";
@@ -37,13 +38,22 @@ export type DueLayerProps = {
  * the picker stays open, so that the date and its repeat can both be
  * changed; Done, Escape or a click outside closes it, and focus goes back
  * to the row. On desktop a popover under the task's row, modal, named
- * "Due date of “<title>”"; on a phone a sheet, as the row's menu's is.
+ * "Due date of “<title>”", with no Done while it shows the repeat's form,
+ * which closing leaves unsent; on a phone a sheet, as the row's menu's is,
+ * closed by its Close, which promises nothing.
  */
 export function DueLayer(props: DueLayerProps) {
   return props.layout === "phone" ? <DueSheet {...props} /> : <DuePopover {...props} />;
 }
 
-function Body({ task, me, today, layout, save }: DueLayerProps) {
+function Body({
+  task,
+  me,
+  today,
+  layout,
+  save,
+  onDrafting,
+}: DueLayerProps & { onDrafting?(drafting: boolean): void }) {
   const due = useFieldSave(save, FIELD_NAMES.due);
   const ready = useFieldSave(save, FIELD_NAMES.ready);
   const overdue = useFieldSave(save, FIELD_NAMES.overdue);
@@ -57,6 +67,7 @@ function Body({ task, me, today, layout, save }: DueLayerProps) {
       ready={ready}
       overdue={overdue}
       save={save}
+      onDrafting={onDrafting}
     />
   );
 }
@@ -72,6 +83,7 @@ function DuePopover({
   save,
   onCloseAutoFocus,
 }: DueLayerProps) {
+  const [drafting, setDrafting] = useState(false);
   return (
     <Popover.Root
       open={open}
@@ -123,12 +135,15 @@ function DuePopover({
             anchor={anchor}
             save={save}
             onCloseAutoFocus={onCloseAutoFocus}
+            onDrafting={setDrafting}
           />
-          <Popover.Close asChild>
-            <Button variant="plain" className="self-end">
-              Done
-            </Button>
-          </Popover.Close>
+          {!drafting && (
+            <Popover.Close asChild>
+              <Button variant="plain" className="self-end">
+                Done
+              </Button>
+            </Popover.Close>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

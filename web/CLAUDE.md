@@ -250,6 +250,23 @@ treat a change to what it renders, stores or sends as a security change.
   platform's own height (Safari; Chrome on macOS), which the pinned
   headless browser does not show. The scrim is its own token, `scrim`,
   never `inverse`, which is light in the dark theme.
+- **A change is saved in one of three ways, and what closes its editor
+  says which.** A choice saves at once: a picker's list, a calendar's
+  day, a label's box. Text typed into a task saves as it is left: as
+  focus leaves it, and on Enter where it is one line (the title, the due
+  time, the ready lead; the description, whose Save and Cancel are two
+  more ways to leave it), and Escape alone leaves it unsent. One typed in
+  a picker is saved as the picker closes too, through `useSaveOnLeaving`
+  (`features/task/pickers/save-on-leaving.ts`): nothing promises that
+  the press that closes a picker takes focus out of its field first. A
+  form is saved only by its Save: one whose fields depend on each other
+  (the repeat's rule and mode, a saved filter's name and clause) or
+  whose change reaches every task (a project's or a label's name, the
+  time zone). What closes an editor where everything is saved says
+  "Done"; what closes a form with a Save says "Cancel" (`closeWord`,
+  `features/task/pickers/picker.tsx`), wherever the form is shown: the
+  Due picker says it while it shows the repeat's (`onDrafting`). A new
+  field takes the way of its kind, never a Save under a "Done".
 - **A field typed in on a touch screen is at least 16 px.** iOS zooms
   the page in as a field with smaller type takes focus, and leaves it
   zoomed and panned sideways once the keyboard has gone. `index.css`

@@ -7,7 +7,7 @@ import {
   Repeat,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { DateString, Task, TaskPatch, User } from "@/api/types.gen";
 import {
@@ -24,6 +24,7 @@ import { RepeatEditor, repeatShown } from "@/features/task/fields/repeat-field";
 import { Calendar } from "@/features/task/pickers/calendar";
 import { ChoiceList } from "@/features/task/pickers/choice-list";
 import { canClearDueDate, chooseDueDate, quickDates } from "@/features/task/pickers/due-dates";
+import { useSaveOnLeaving } from "@/features/task/pickers/save-on-leaving";
 import { formatDate } from "@/lib/dates";
 import { MAX_LEAD_DAYS, overdueWords } from "@/lib/repeat";
 import { Button } from "@/ui/button";
@@ -62,10 +63,20 @@ export type DueBodyProps = {
   overdue: FieldSend;
   /** A field's save, for the repeat changed from here (its editor shows its own refusals). */
   save: SaveTask;
+  /**
+   * The view shown is, or is no longer, a form with a Save of its own
+   * (Repeats), which closing leaves unsent: whatever closes the picker
+   * around it then says Cancel, never Done.
+   */
+  onDrafting?(drafting: boolean): void;
 };
 
-/** A field's useFieldSave: its send, and the server's message for it. */
-export type FieldSend = { send(patch: TaskPatch): void; error: string | undefined };
+/** A field's useFieldSave: its send, the message for it, and refuse for an edit that is not sent. */
+export type FieldSend = {
+  send(patch: TaskPatch): void;
+  error: string | undefined;
+  refuse(message: string | undefined): void;
+};
 
 /** The names useFieldSave hears a refusal of each by. */
 export const FIELD_NAMES = {
@@ -84,13 +95,22 @@ type View = "due" | "repeats" | "ready" | "overdue";
  * saves at once and the picker stays open, so that the date and its time
  * or repeat can both be changed; No date clears the date and the time
  * together (a repeating task needs its date, so it has none). The time is
- * saved on Enter or as focus leaves it.
+ * saved on Enter or as it is left (useSaveOnLeaving), never on Escape.
  *
  * Under them a line for each of Repeats, Ready and When overdue, which
  * opens it in the picker's place, with Back to come back to the date.
+ * Ready and When overdue save as the date does. Repeats is a form, only
+ * drafted until its Save: while it is shown the picker's own way out is
+ * Cancel (onDrafting), since Done would say that the draft was kept.
  */
 export function DueBody(props: DueBodyProps) {
   const [view, setView] = useState<View>("due");
+  const { onDrafting } = props;
+  useEffect(() => {
+    if (view !== "repeats") return;
+    onDrafting?.(true);
+    return () => onDrafting?.(false);
+  }, [view, onDrafting]);
   // The view the person came back from: its line takes focus again.
   const [from, setFrom] = useState<View>("due");
   const go = (to: View) => {
@@ -192,10 +212,10 @@ function DueMain({
     setTimeOf(task.due_time);
     setTime(task.due_time ?? "");
   }
-  const commitTime = () => {
+  const leaving = useSaveOnLeaving(() => {
     const next = time === "" ? null : time;
     if (task.due_date !== null && next !== task.due_time) send({ due_time: next });
-  };
+  });
   const choose = (date: DateString | null) => chooseDueDate(task, date, send);
   const repeat = repeatShown(task);
   const ready = readyShown(task, today);
@@ -258,12 +278,15 @@ function DueMain({
           value={time}
           disabled={task.due_date === null}
           aria-describedby={task.due_date === null ? `${id}-note` : undefined}
-          onChange={(e) => setTime(e.target.value)}
-          onBlur={commitTime}
+          onChange={(e) => {
+            setTime(e.target.value);
+            leaving.typed();
+          }}
+          onBlur={leaving.left}
           onKeyDown={(e) => {
             if (e.key !== "Enter") return;
             e.preventDefault();
-            commitTime();
+            leaving.left();
           }}
           className={cn(controlClass, phone && "min-h-11")}
         />
@@ -361,7 +384,7 @@ function ReadyHere({
   task,
   today,
   layout,
-  ready: { error, send },
+  ready: { error, send, refuse },
   onDone,
 }: DueBodyProps & { onDone(): void }) {
   return (
@@ -371,6 +394,7 @@ function ReadyHere({
       layout={layout}
       error={error}
       send={send}
+      refuse={refuse}
       onDone={onDone}
     />
   );
@@ -413,45 +437,63 @@ export type ReadyBodyProps = {
   layout: FieldLayout;
   /** Sends a change of the ready date or lead, the screen showing it at once. */
   send(patch: TaskPatch): void;
+  /** The message for it, the server's or refuse's: said here, and beside the row once this has closed. */
   error: string | undefined;
-  /** A day was chosen, or the lead saved or cleared: the picker's work is done. */
+  /** Says why a lead typed was not sent, or with undefined takes that back (useFieldSave). */
+  refuse(message: string | undefined): void;
+  /** A day was chosen, the lead saved by Enter, or either cleared: the picker's work is done. */
   onDone(): void;
 };
+
+/** Keeps a press on Clear from first taking focus out of the lead's field, which would save what Clear is about to replace. */
+const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /**
  * When the task becomes ready, as the Ready picker and the Due picker's
  * Ready line change it. A one-off task has a ready date: a calendar, a day
  * chosen saved at once, and Clear for one it has. A repeating task has a
  * number of days before each due date instead (the server refuses a ready
- * date on one): a number from 0 to 3,660, anything else refused unsent,
- * saved by Save or Enter, and Clear.
+ * date on one): a number from 0 to 3,660, saved as the due time is, on
+ * Enter (which closes this) or as the field is left (useSaveOnLeaving),
+ * never on Escape; an emptied field is no lead, as Clear is; anything else
+ * is refused unsent, and says so here or, once this has closed, beside
+ * the row.
  */
-export function ReadyBody({ task, today, layout, send, error, onDone }: ReadyBodyProps) {
+export function ReadyBody({ task, today, layout, send, error, refuse, onDone }: ReadyBodyProps) {
   const id = useId();
   const repeating = task.rrule !== null;
   const current = repeating ? task.ready_lead_days : task.ready_date;
   const [lead, setLead] = useState(task.ready_lead_days?.toString() ?? "");
-  const [problem, setProblem] = useState<string>();
-  const message = problem ?? error;
+  // A number field holding what is no number says it holds "": the
+  // browser's own word (badInput) tells that from a field emptied.
+  const [garbled, setGarbled] = useState(false);
   const errorId = `${id}-error`;
-  const clear = () => {
-    send(repeating ? { ready_lead_days: null } : { ready_date: null });
-    onDone();
-  };
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  /** Sends the lead typed, unless it is the task's; false when it is no lead, which is said and not sent. */
+  const saveLead = (): boolean => {
     const typed = lead.trim();
-    if (typed === "") return clear();
+    if (typed === "" && !garbled) {
+      if (task.ready_lead_days !== null) send({ ready_lead_days: null });
+      return true;
+    }
     const days = /^[0-9]{1,4}$/.test(typed) ? Number(typed) : Number.NaN;
-    if (!(days >= 0 && days <= MAX_LEAD_DAYS)) return setProblem(BAD_LEAD);
+    if (!(days >= 0 && days <= MAX_LEAD_DAYS)) {
+      refuse(BAD_LEAD);
+      return false;
+    }
     if (days !== task.ready_lead_days) send({ ready_lead_days: days });
+    return true;
+  };
+  const leaving = useSaveOnLeaving(() => void saveLead());
+  const clear = () => {
+    leaving.dropped();
+    send(repeating ? { ready_lead_days: null } : { ready_date: null });
     onDone();
   };
 
   const clearButton =
     current !== null ? (
-      <Button variant="ghost" size={layout} onClick={clear}>
+      <Button variant="ghost" size={layout} onMouseDown={keepFocus} onClick={clear}>
         Clear
       </Button>
     ) : null;
@@ -459,7 +501,7 @@ export function ReadyBody({ task, today, layout, send, error, onDone }: ReadyBod
   if (!repeating) {
     return (
       <div className="flex flex-col gap-3">
-        <Refusal id={errorId} message={message} />
+        <Refusal id={errorId} message={error} />
         <Calendar
           label="Ready date"
           chosen={task.ready_date}
@@ -476,8 +518,8 @@ export function ReadyBody({ task, today, layout, send, error, onDone }: ReadyBod
     );
   }
   return (
-    <form noValidate onSubmit={submit} className="flex flex-col items-start gap-3">
-      <Refusal id={errorId} message={message} />
+    <div className="flex flex-col items-start gap-3">
+      <Refusal id={errorId} message={error} />
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={`${id}-lead`} className="text-muted">
           Days before due
@@ -490,21 +532,25 @@ export function ReadyBody({ task, today, layout, send, error, onDone }: ReadyBod
           max={MAX_LEAD_DAYS}
           step={1}
           value={lead}
-          aria-invalid={message ? true : undefined}
-          aria-describedby={message ? errorId : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           onChange={(e) => {
             setLead(e.target.value);
-            setProblem(undefined);
+            setGarbled(e.target.validity.badInput);
+            refuse(undefined);
+            leaving.typed();
+          }}
+          onBlur={leaving.left}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            leaving.dropped();
+            if (saveLead()) onDone();
           }}
           className={cn(controlClass, "w-24", layout === "phone" && "min-h-11")}
         />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="plain" type="submit" size={layout}>
-          Save
-        </Button>
         {clearButton}
       </div>
-    </form>
+    </div>
   );
 }

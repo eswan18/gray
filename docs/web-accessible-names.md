@@ -395,7 +395,9 @@ so that the title is heard once.
 - Each value opens its picker, named by the row's label ("Due",
   "Repeats", "Ready", "When overdue", "Project", "Priority", "Labels"):
   on desktop a popover, a `dialog`; on a phone a sheet, a `dialog` whose
-  heading is that name, with the button "Done" ("Cancel" for Repeats).
+  heading is that name, with the button "Done" ("Cancel" for Repeats,
+  and for Due while it shows the repeat's form: wherever closing leaves
+  a form unsent).
   Escape closes the picker alone, unsent, and focus goes back to the
   value (to the row that took its place, once a pill's picker has given
   the task the field).
@@ -412,11 +414,14 @@ so that the title is heard once.
   "Repeats: …, change", "Ready: …, change" and "When overdue: …, change",
   each opening its own in the picker's place, under the button "Back"
   and a heading of its name. A day or a quick date saves at once and the
-  picker stays open; the time saves on Enter or on leaving its field. On
-  desktop a button "Done" closes it.
+  picker stays open; the time saves on Enter or as its field is left,
+  the picker's closing included, and never on Escape. On desktop a
+  button "Done" closes it, but while it shows the repeat's form, which
+  has its own "Save" and "Cancel".
 - Ready: for a one-off the grid "Ready date, <Month> <year>", as Due's,
   and "Clear"; a day chosen saves and closes it. For a repeating task the
-  field "Days before due", "Save" and "Clear".
+  field "Days before due" and "Clear": the field saves as the due time
+  does, with no button of its own, and Enter closes the picker too.
 - Repeats: the listbox "Repeats" of the presets ("Doesn't repeat",
   "Every day", … "Every…", and "Keep the current rule" for a rule set
   elsewhere), a choice only drafted; for "Every week on…" the toggle
@@ -545,7 +550,7 @@ Every row's, wherever rows are.
   and "No date" for a one-off task with a date; the grid "Due date,
   <Month> <year>"; the field "Due time"; and "Repeats: …, change", "Ready:
   …, change", "When overdue: <value>, change". On desktop a button "Done"
-  closes it.
+  closes it, but while it shows the repeat's form.
 - Delete… asks "Delete this task?", and a move of a task with labels
   "Move to <name>?", as the panel does (see "The task panel").
 - A task gone from every list read while its menu is open closes it, with
