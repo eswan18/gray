@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 
 import { keys } from "@/api/keys";
 import type { Task, User } from "@/api/types.gen";
@@ -686,6 +686,29 @@ describe("the due date", () => {
     expect(srv.bodies()[1]).toBe('{"due_time":null}');
   });
 
+  it("sends a time typed as the picker closes with focus still in it, and nothing on Escape", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    await user.click(valueOf("Due"));
+    await user.type(within(picker("Due")).getByLabelText("Due time"), "09:30");
+    // Escape closes the picker unsent, whatever was typed.
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+    expect(valueOf("Due")).toHaveTextContent("Thu 10 Dec");
+
+    await user.click(valueOf("Due"));
+    const time = within(picker("Due")).getByLabelText("Due time");
+    expect(time).toHaveValue("");
+    await user.type(time, "09:30");
+    // A press that takes no focus: the field goes with the picker, never
+    // told that it lost focus.
+    fireEvent.click(within(picker("Due")).getByRole("button", { name: "Done" }));
+    await settle(() => srv.patches.length === 1 && shows("Due", "Thu 10 Dec, 09:30"));
+    expect(srv.bodies()).toEqual(['{"due_time":"09:30"}']);
+    expect(screen.queryByRole("dialog", { name: "Due" })).toBeNull();
+  });
+
   it("clears both the date and the time on No date, for a one-off", async () => {
     const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10", due_time: "09:30" }));
     srv.pause();
@@ -783,7 +806,39 @@ describe("the due date", () => {
     void queryClient.refetchQueries({ queryKey: keys.task(t.id) });
     await settle(() => showsBehind("Title", "Renamed in the CLI"));
     expect(within(picker("Due")).getByLabelText("Due time")).toHaveValue("08:15");
+    // Unsent: left typed, it would be saved as the test's screen goes.
+    await user.keyboard("{Escape}");
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
   });
+
+  it.each(["desktop", "phone"] as const)(
+    "says Cancel, never Done, while it shows the repeat's form, which closing leaves unsent (%s)",
+    async (layout) => {
+      const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }), { layout });
+      await user.click(valueOf("Due"));
+      const closes = (name: string) => within(picker("Due")).queryByRole("button", { name });
+      expect(closes("Done")).not.toBeNull();
+      await user.click(within(picker("Due")).getByRole("button", { name: /^Repeats: / }));
+      const list = within(picker("Due")).getByRole("listbox", { name: "Repeats" });
+      await user.click(within(list).getByRole("option", { name: "Every week" }));
+      expect(closes("Done")).toBeNull();
+      // The form's own on desktop; a phone's sheet's, at its top.
+      expect(closes("Cancel")).not.toBeNull();
+      // Back to the date, where everything is saved as it is chosen.
+      await user.click(within(picker("Due")).getByRole("button", { name: "Back" }));
+      expect(closes("Done")).not.toBeNull();
+      if (layout === "phone") expect(closes("Cancel")).toBeNull();
+
+      await user.click(within(picker("Due")).getByRole("button", { name: /^Repeats: / }));
+      await user.click(within(picker("Due")).getByRole("button", { name: "Cancel" }));
+      await settleSteps();
+      // Drafted, never sent.
+      expect(srv.patches).toEqual([]);
+      if (layout === "phone") expect(screen.queryByRole("dialog", { name: "Due" })).toBeNull();
+      else expect(closes("Done")).not.toBeNull();
+    },
+  );
 });
 
 describe("when it is ready", () => {
@@ -810,14 +865,30 @@ describe("when it is ready", () => {
     expect(srv.bodies()[1]).toBe('{"ready_date":null}');
   });
 
+  const repeating = makeTask({
+    due_date: "2026-12-10",
+    rrule: "FREQ=WEEKLY",
+    repeat_mode: "schedule",
+    is_recurring: true,
+    ready_lead_days: 2,
+  });
+  const leadField = () => screen.getByRole("spinbutton", { name: "Days before due" });
+  /**
+   * Opens the Ready picker and waits a moment: Radix listens for presses
+   * only then, and takes one made in the picker before that (a click in
+   * the field, to type) for the next press outside.
+   */
+  const openReady = async (user: ReturnType<typeof screenUser>) => {
+    await user.click(valueOf("Ready"));
+    await settleSteps();
+  };
+  /** A press outside a desktop's picker that takes no focus from it; Radix closes on the press's click. */
+  const pressOutside = () => {
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+  };
+
   it("is a number of days before the due date for a repeating task: 0 accepted, 3,661 refused unsent", async () => {
-    const repeating = makeTask({
-      due_date: "2026-12-10",
-      rrule: "FREQ=WEEKLY",
-      repeat_mode: "schedule",
-      is_recurring: true,
-      ready_lead_days: 2,
-    });
     const { srv, user } = await openTask(repeating);
     expect(valueOf("Ready")).toHaveTextContent("2 days before");
     expect(valueOf("Ready")).toHaveTextContent("Tue 8 Dec");
@@ -827,9 +898,10 @@ describe("when it is ready", () => {
     const days = screen.getByRole("spinbutton", { name: "Days before due" });
     expect(days).toHaveFocus();
     expect(days).toHaveValue(2);
+    // It saves as the due time does, with no Save of its own.
+    expect(within(picker("Ready")).queryByRole("button", { name: "Save" })).toBeNull();
     await user.clear(days);
-    await user.type(days, "3661");
-    await user.click(within(picker("Ready")).getByRole("button", { name: "Save" }));
+    await user.type(days, "3661{Enter}");
     expect(within(picker("Ready")).getByRole("alert")).toHaveTextContent(
       "Enter a whole number of days from 0 to 3,660.",
     );
@@ -850,6 +922,142 @@ describe("when it is ready", () => {
         screen.queryByRole("button", { name: "Add a ready lead" }) !== null,
     );
     expect(srv.bodies()[1]).toBe('{"ready_lead_days":null}');
+  });
+
+  it.each(["desktop", "phone"] as const)(
+    "saves a lead typed as its picker is closed, with focus in it or not (%s)",
+    async (layout) => {
+      const { srv, user } = await openTask(repeating, { layout });
+      const done = () => within(picker("Ready")).getByRole("button", { name: "Done" });
+      await openReady(user);
+      await user.clear(leadField());
+      await user.type(leadField(), "5");
+      await settleSteps();
+      expect(srv.patches).toEqual([]);
+      // Focus leaves the field first: for a phone's Done, or on its way out.
+      if (layout === "phone") await user.click(done());
+      else await user.tab();
+      await settle(() => srv.patches.length === 1 && showsBehind("Ready", "5 days before"));
+      if (layout === "desktop") await user.keyboard("{Escape}");
+      await settle(
+        () =>
+          srv.patches.length === 1 &&
+          screen.queryByRole("dialog", { name: "Ready" }) === null &&
+          shows("Ready", "5 days before"),
+      );
+      expect(srv.bodies()).toEqual(['{"ready_lead_days":5}']);
+
+      // A press that takes no focus: the field goes with the picker.
+      await openReady(user);
+      await user.clear(leadField());
+      await user.type(leadField(), "7");
+      if (layout === "phone") fireEvent.click(done());
+      else pressOutside();
+      await settle(
+        () =>
+          srv.patches.length === 2 &&
+          screen.queryByRole("dialog", { name: "Ready" }) === null &&
+          shows("Ready", "7 days before"),
+      );
+      expect(srv.bodies()[1]).toBe('{"ready_lead_days":7}');
+
+      // Left as it was, nothing is sent.
+      await openReady(user);
+      if (layout === "phone") await user.click(done());
+      else pressOutside();
+      await settle(() => screen.queryByRole("dialog", { name: "Ready" }) === null);
+      await settleSteps();
+      expect(srv.patches).toHaveLength(2);
+    },
+  );
+
+  it("sends nothing for a lead typed when Escape closes its picker", async () => {
+    const { srv, user } = await openTask(repeating);
+    await openReady(user);
+    await user.clear(leadField());
+    await user.type(leadField(), "5{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Ready" }) === null);
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+    expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before, Tue 8 Dec, change");
+    expect(valueOf("Ready")).toHaveFocus();
+    // And none of it is left in the field.
+    await openReady(user);
+    expect(leadField()).toHaveValue(2);
+    await user.keyboard("{Escape}");
+  });
+
+  it("says beside the row why a lead left in a closed picker was not saved, until one is", async () => {
+    const { srv, user } = await openTask(repeating);
+    await openReady(user);
+    await user.clear(leadField());
+    await user.type(leadField(), "3661");
+    pressOutside();
+    await settle(() => screen.queryByRole("dialog", { name: "Ready" }) === null);
+    expect(valueOf("Ready")).toHaveAccessibleDescription(
+      "Enter a whole number of days from 0 to 3,660.",
+    );
+    expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before, Tue 8 Dec, change");
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+
+    await openReady(user);
+    expect(leadField()).toHaveValue(2);
+    expect(leadField()).toHaveAccessibleDescription(
+      "Enter a whole number of days from 0 to 3,660.",
+    );
+    await user.clear(leadField());
+    expect(leadField()).not.toHaveAccessibleDescription();
+    await user.type(leadField(), "4{Enter}");
+    await settle(() => srv.patches.length === 1 && shows("Ready", "4 days before"));
+    expect(valueOf("Ready")).not.toHaveAccessibleDescription();
+  });
+
+  it("takes an emptied field for no lead, and Clear for that alone, whatever was typed", async () => {
+    const { srv, user } = await openTask(repeating);
+    await openReady(user);
+    await user.clear(leadField());
+    await user.type(leadField(), "9");
+    // Clear takes the place of what was typed: one request, not two.
+    await user.click(within(picker("Ready")).getByRole("button", { name: "Clear" }));
+    await settle(
+      () =>
+        srv.patches.length === 1 &&
+        screen.queryByRole("button", { name: "Add a ready lead" }) !== null,
+    );
+    await settleSteps();
+    expect(srv.bodies()).toEqual(['{"ready_lead_days":null}']);
+
+    await user.click(screen.getByRole("button", { name: "Add a ready lead" }));
+    await user.type(leadField(), "3{Enter}");
+    await settle(() => srv.patches.length === 2 && shows("Ready", "3 days before"));
+    await openReady(user);
+    await user.clear(leadField());
+    await user.keyboard("{Enter}");
+    await settle(
+      () =>
+        srv.patches.length === 3 &&
+        screen.queryByRole("button", { name: "Add a ready lead" }) !== null,
+    );
+    expect(srv.bodies()[2]).toBe('{"ready_lead_days":null}');
+  });
+
+  it("keeps the pill's picker open when a lead typed in it is saved as focus leaves the field", async () => {
+    const { srv, user } = await openTask({ ...repeating, ready_lead_days: null });
+    await user.click(screen.getByRole("button", { name: "Add a ready lead" }));
+    await user.type(leadField(), "6");
+    // Focus leaves for somewhere outside the page.
+    fireEvent.blur(leadField());
+    await settle(() => srv.patches.length === 1 && showsBehind("Ready", "6 days before"));
+    expect(srv.bodies()).toEqual(['{"ready_lead_days":6}']);
+    // Still open, and the person's to close: focus then goes to the row the pill gave way to.
+    expect(picker("Ready")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Ready" }) === null);
+    expect(screen.queryByRole("button", { name: "Add a ready lead" })).toBeNull();
+    await settle(() => document.activeElement === valueOf("Ready"));
+    await settleSteps();
+    expect(srv.patches).toHaveLength(1);
   });
 
   it("shows the server's message for the lead under its pill once taken back", async () => {

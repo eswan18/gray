@@ -494,6 +494,11 @@ describe("the items", () => {
     await s.user.click(within(due).getByRole("button", { name: "Tuesday 8 December 2026" }));
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-08"}']));
     expect(screen.getByRole("dialog", { name: "Due date of “Pay rent”" })).toBe(due);
+    // The repeat's form is only drafted: no Done while it shows, which closing leaves unsent.
+    await s.user.click(within(due).getByRole("button", { name: /^Repeats: / }));
+    expect(within(due).getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(within(due).queryByRole("button", { name: "Done" })).toBeNull();
+    await s.user.click(within(due).getByRole("button", { name: "Cancel" }));
     await s.user.click(within(due).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(more("Pay rent")).toHaveFocus());
@@ -763,7 +768,8 @@ describe("on a phone", () => {
     await s.user.click(button(/^Ready: /));
     await s.user.clear(days());
     await s.user.type(days(), "3");
-    await s.user.click(button("Save"));
+    // Saved as it is left, with no Save of its own.
+    await s.user.click(button("Back"));
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"ready_lead_days":3}']));
     expect(button(/^Ready: 3 days before,/)).toHaveFocus();
     expect(editor.getByRole("grid", { name: "Due date, December 2026" })).toBeVisible();

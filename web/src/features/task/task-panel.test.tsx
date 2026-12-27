@@ -761,8 +761,7 @@ describe("accessibility", () => {
     await user.click(screen.getByRole("button", { name: /^Ready: / }));
     expect(await violations()).toEqual([]);
     const ready = screen.getByRole("dialog", { name: "Ready" });
-    await user.type(within(ready).getByRole("spinbutton", { name: "Days before due" }), "1");
-    await user.click(within(ready).getByRole("button", { name: "Save" }));
+    await user.type(within(ready).getByRole("spinbutton", { name: "Days before due" }), "1{Enter}");
     await settle(
       () =>
         screen.queryByRole("dialog", { name: "Ready" }) === null &&

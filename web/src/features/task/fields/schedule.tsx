@@ -186,7 +186,10 @@ export function ScheduleGroup({
       </Picker>,
     );
   }
-  if (!hasReady) {
+  // Kept while its picker is open, as the repeat's: a lead saved as its
+  // field is left shows at once, and the picker is still the person's to
+  // close.
+  if (!hasReady || readyOpen) {
     const words = repeating ? "Ready lead" : "Ready date";
     pills.push(
       <Picker
@@ -220,6 +223,7 @@ export function ScheduleGroup({
           layout={layout}
           send={ready.send}
           error={ready.error}
+          refuse={ready.refuse}
           onDone={() => {
             focusReady.current = true;
             setReadyOpen(false);
@@ -321,6 +325,8 @@ function DueHeadline({
   const { error } = fields.due;
   const id = useId();
   const [open, setOpen] = useState(false);
+  // The picker shows the repeat's form, which closing leaves unsent.
+  const [drafting, setDrafting] = useState(false);
   const today = me.today;
   const phone = layout === "phone";
   const text = dueText(task, today);
@@ -372,12 +378,21 @@ function DueHeadline({
         layout={layout}
         title="Due"
         shape="form"
-        done
+        done={!drafting}
+        closeWord={drafting ? "Cancel" : "Done"}
         open={open}
         onOpenChange={setOpen}
         trigger={headline}
       >
-        <DueBody task={task} me={me} today={today} layout={layout} {...fields} save={save} />
+        <DueBody
+          task={task}
+          me={me}
+          today={today}
+          layout={layout}
+          {...fields}
+          save={save}
+          onDrafting={setDrafting}
+        />
       </Picker>
       {message && (
         <p id={errorId} role="alert" className="text-small text-warn">

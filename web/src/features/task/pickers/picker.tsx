@@ -20,12 +20,15 @@ export type PickerProps = {
   /**
    * The desktop's popover has Done under it too: a picker where more than
    * one thing is changed (Labels, Due). A choice of one thing closes the
-   * picker itself; a phone's sheet always has Done.
+   * picker itself; a phone's sheet always has its word for closing.
    */
   done?: boolean;
   /**
-   * The phone's sheet's word for closing it: Done, or Cancel for a form
-   * with a Save of its own (Repeats), which closing leaves unsent.
+   * The phone's sheet's word for closing it. Done says that everything in
+   * it is saved already, as a choice made or a value typed and left is.
+   * Cancel is for a form with a Save of its own (Repeats, in its own
+   * picker or in Due's place), which closing leaves unsent; the desktop's
+   * popover then has no Done, and the form its own Cancel.
    */
   closeWord?: "Done" | "Cancel";
   /** "list", a list of choices; "form", controls laid out with room (Due, Repeats). */

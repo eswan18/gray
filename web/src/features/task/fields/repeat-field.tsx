@@ -538,7 +538,7 @@ export function RepeatEditor({
         >
           {saving ? "Saving…" : "Save"}
         </Button>
-        {/* A phone's sheet has its own at its top (Cancel, or the Due picker's Back). */}
+        {/* A phone's sheet has its own at its top (Cancel; in the Due picker, under it, Back too). */}
         {!phone && (
           <Button variant="ghost" size={layout} onClick={onClose} disabled={saving}>
             Cancel
